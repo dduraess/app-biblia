@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12241f">
+  <title>{% block title %}Texto & Palavra{% endblock %} · Texto & Palavra</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">T<span>&</span>P</span><span>Texto <em>&</em> Palavra</span></a>
+    <nav aria-label="Navegação principal">
+      <a href="{{ url_for('home') }}">Bíblia</a>
+      <a href="{{ url_for('expression_search') }}">Expressões</a>
+    </nav>
+    <form class="nav-search" action="{{ url_for('search') }}" method="get">
+      <label class="sr-only" for="nav-q">Buscar referência ou texto</label>
+      <input id="nav-q" name="q" placeholder="Referência ou palavra" value="{{ request.args.get('q', '') }}">
+      <button aria-label="Buscar">⌕</button>
+    </form>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <footer class="footer"><span>Texto & Palavra</span><span>Consulta de textos bíblicos e morfologia</span></footer>
+</body>
+</html>

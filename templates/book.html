@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ book.nome }}{% endblock %}
+{% block content %}
+<section class="page-head section-wrap">
+  <div class="breadcrumbs"><a href="{{ url_for('home') }}">Bíblia</a><span>/</span>{{ book.testamento }}</div>
+  <p class="eyebrow">{{ book.testamento|upper }}</p><h1>{{ book.nome }}</h1>
+  <p class="muted">Escolha um capítulo para começar a leitura.</p>
+</section>
+<section class="chapter-picker section-wrap">
+  <div class="section-heading"><h2>Capítulos</h2><span class="muted">{{ chapters|length }} capítulos</span></div>
+  <div class="chapter-grid">
+    {% for chapter in chapters %}
+    <a class="chapter-tile" href="{{ url_for('show_chapter', book_id=book.id, chapter=chapter.numero) }}"><span>{{ "%02d"|format(chapter.numero) }}</span><small>CAPÍTULO</small></a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

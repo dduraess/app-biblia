@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ book.nome }} {{ chapter }}{% endblock %}
+{% block content %}
+<section class="reader-head section-wrap">
+  <div class="breadcrumbs"><a href="{{ url_for('home') }}">Bíblia</a><span>/</span><a href="{{ url_for('show_book', book_id=book.id) }}">{{ book.nome }}</a><span>/</span>{{ chapter }}</div>
+  <div class="reader-title"><div><p class="eyebrow">{{ book.testamento|upper }}</p><h1>{{ book.nome }} <i>{{ chapter }}</i></h1></div>
+    <div class="chapter-nav">{% if previous %}<a href="{{ url_for('show_chapter', book_id=book.id, chapter=previous) }}">← Anterior</a>{% endif %}{% if next %}<a href="{{ url_for('show_chapter', book_id=book.id, chapter=next) }}">Próximo →</a>{% endif %}</div>
+  </div>
+</section>
+<section class="reading-layout section-wrap">
+  <aside class="reading-aside"><span class="aside-label">NESTE CAPÍTULO</span><p>{{ verses|length }} <span>versículos</span></p><a href="{{ url_for('show_book', book_id=book.id) }}">← Todos os capítulos</a></aside>
+  <div class="verse-list">
+    {% for verse in verses %}
+    <a class="verse-row" href="{{ url_for('show_verse', book_id=book.id, chapter=chapter, verse=verse.numero) }}"><span class="verse-number">{{ "%02d"|format(verse.numero) }}</span><span class="verse-text">{{ verse.texto }}</span><span class="verse-open">↗</span></a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

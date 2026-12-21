@@ -1,0 +1,425 @@
+from contextlib import contextmanager
+from functools import lru_cache
+import re
+import sqlite3
+import unicodedata
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from models import Capitulo, Expressao, Livro, Morfologia, Versiculo
+
+
+DB_DIR = Path(__file__).resolve().parent / "db"
+OSHB_BOOKS = (
+    "Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy", "Joshua",
+    "Judges", "Ruth", "I Samuel", "II Samuel", "I Kings", "II Kings",
+    "I Chronicles", "II Chronicles", "Ezra", "Nehemiah", "Esther", "Job",
+    "Psalms", "Proverbs", "Ecclesiastes", "Song of Solomon", "Isaiah",
+    "Jeremiah", "Lamentations", "Ezekiel", "Daniel", "Hosea", "Joel",
+    "Amos", "Obadiah", "Jonah", "Micah", "Nahum", "Habakkuk", "Zephaniah",
+    "Haggai", "Zechariah", "Malachi",
+)
+LXX_BOOKS = {
+    "Genesis": ("Gen",), "Exodus": ("Exod",), "Leviticus": ("Lev",),
+    "Numbers": ("Num",), "Deuteronomy": ("Deut",), "Joshua": ("JoshA", "JoshB"),
+    "Judges": ("JudgA", "JudgB"), "Ruth": ("Ruth",), "I Samuel": ("1Sam/K",),
+    "II Samuel": ("2Sam/K",), "I Kings": ("1/3Kgs",), "II Kings": ("2/4Kgs",),
+    "I Chronicles": ("1Chr",), "II Chronicles": ("2Chr",), "Ezra": ("2Esdr",),
+    "Esther": ("Esth",), "Job": ("Job",), "Psalms": ("Ps",),
+    "Proverbs": ("Prov",), "Ecclesiastes": ("Qoh",),
+    "Song of Solomon": ("Cant",), "Isaiah": ("Isa",), "Jeremiah": ("Jer",),
+    "Lamentations": ("Lam",), "Ezekiel": ("Ezek",), "Daniel": ("Dan",),
+    "Hosea": ("Hos",), "Joel": ("Joel",), "Amos": ("Amos",),
+    "Obadiah": ("Obad",), "Jonah": ("Jonah",), "Micah": ("Mic",),
+    "Nahum": ("Nah",), "Habakkuk": ("Hab",), "Zephaniah": ("Zeph",),
+    "Haggai": ("Hag",), "Zechariah": ("Zech",), "Malachi": ("Mal",),
+}
+GNT_BOOKS = {
+    "Matthew": ("Matt", "Mt"), "Mark": ("Mark", "Mk"), "Luke": ("Luke", "Lk"),
+    "John": ("John", "Jn"), "Acts": ("Acts",), "Romans": ("Rom",),
+    "I Corinthians": ("1Cor",), "II Corinthians": ("2Cor",),
+    "Galatians": ("Gal",), "Ephesians": ("Eph",), "Philippians": ("Phil",),
+    "Colossians": ("Col",), "I Thessalonians": ("1Thess",),
+    "II Thessalonians": ("2Thess",), "I Timothy": ("1Tim",),
+    "II Timothy": ("2Tim",), "Titus": ("Titus",), "Philemon": ("Phlm",),
+    "Hebrews": ("Heb",), "James": ("Jas",), "I Peter": ("1Pet",),
+    "II Peter": ("2Pet",), "I John": ("1John",), "II John": ("2John",),
+    "III John": ("3John",), "Jude": ("Jude",), "Revelation": ("Rev",),
+}
+
+
+@contextmanager
+def connect(database):
+    path = DB_DIR / database
+    if not path.exists():
+        raise FileNotFoundError(f"Base de dados não encontrada: {path.name}")
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def books():
+    with connect("ARA.sqlite") as db:
+        rows = db.execute(
+            """SELECT b.id, b.name, b.book_reference_id, t.name
+               FROM book b JOIN testament t ON t.id = b.testament_reference_id
+               ORDER BY b.id"""
+        ).fetchall()
+    return [Livro(*row) for row in rows]
+
+
+def get_book(book_id):
+    return next((book for book in books() if book.id == book_id), None)
+
+
+def chapters(book):
+    with connect("ARA.sqlite") as db:
+        rows = db.execute(
+            "SELECT chapter, count(*) FROM verse WHERE book_id = ? GROUP BY chapter ORDER BY chapter",
+            (book.id,),
+        ).fetchall()
+    return [Capitulo(book, row[0]) for row in rows]
+
+
+def _verse_text(book, chapter, verse):
+    with connect("ARA.sqlite") as db:
+        row = db.execute(
+            "SELECT text FROM verse WHERE book_id = ? AND chapter = ? AND verse = ?",
+            (book.id, chapter, verse),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def _morphologies(rows, strong_codes=()):
+    strong_by_number = {}
+    codes = tuple(dict.fromkeys(code for code in strong_codes if code))
+    if codes:
+        placeholders = ",".join("?" for _ in codes)
+        with connect("strongs.sqlite") as db:
+            strong_by_number = {
+                row[0]: row[1:] for row in db.execute(
+                    f"SELECT number, lemma, xlit, description FROM strongs WHERE number IN ({placeholders})",
+                    codes,
+                )
+            }
+    return [
+        Morfologia(
+            code or "",
+            strong_by_number.get(strong_code, (lemma or "", "", ""))[0] or lemma or "",
+            strong_code or "",
+            strong_by_number.get(strong_code, ("", "", ""))[1] or "",
+            strong_by_number.get(strong_code, ("", "", ""))[2] or "",
+        )
+        for lemma, code, strong_code in rows
+    ]
+
+
+def _oshb_words(book_name, chapter, verse):
+    with connect("OSHB.db") as db:
+        rows = db.execute(
+            """SELECT Form, Lemma, Morphology FROM Words
+               WHERE BookName = ? AND Chapter = ? AND Verse = ? ORDER BY WordIndex""",
+            (book_name, chapter, verse),
+        ).fetchall()
+    morphologies = _morphologies(
+            [(lemma, morph, _strong_number(lemma)) for _, lemma, morph in rows],
+            [_strong_number(lemma) for _, lemma, _ in rows],
+    )
+    return [
+        {"form": form or "", "lemma": lemma or "", "morphology": morphology}
+        for (form, lemma, _), morphology in zip(rows, morphologies)
+    ]
+
+
+def _lxx_words(book_name, chapter, verse):
+    names = LXX_BOOKS.get(book_name)
+    if not names:
+        return []
+    placeholders = ",".join("?" for _ in names)
+    with connect("lxx.db") as db:
+        rows = db.execute(
+            f"""SELECT word, word_root, morphology FROM content
+                WHERE book_name IN ({placeholders}) AND chapter_nr = ? AND verse_nr = ?
+                ORDER BY CASE book_name {''.join(f' WHEN ? THEN {i}' for i, _ in enumerate(names))} ELSE 999 END, word_nr""",
+            (*names, chapter, verse, *names),
+        ).fetchall()
+    strong_codes = []
+    for form, lemma, _ in rows:
+        strong_code = _greek_strong_number(lemma)
+        if strong_code is None:
+            strong_code = _sbl_greek_strong_number(form)
+        strong_codes.append(strong_code)
+    morphologies = _morphologies(
+        [(lemma, morph, strong) for (_, lemma, morph), strong in zip(rows, strong_codes)],
+        strong_codes,
+    )
+    return [
+        {"form": form, "lemma": lemma, "morphology": morphology}
+        for (form, lemma, _), morphology in zip(rows, morphologies)
+    ]
+
+
+def _normalize_greek_lemma(lemma):
+    normalized = unicodedata.normalize("NFD", lemma.casefold())
+    return "".join(char for char in normalized if unicodedata.category(char) != "Mn")
+
+
+@lru_cache(maxsize=1)
+def _greek_strong_index():
+    with connect("strongs.sqlite") as db:
+        rows = db.execute(
+            """SELECT number, lemma FROM strongs
+               WHERE number LIKE 'G%' AND lemma IS NOT NULL AND lemma <> ''"""
+        ).fetchall()
+    exact = {}
+    normalized = {}
+    for number, lemma in rows:
+        exact.setdefault(lemma, []).append(number)
+        normalized.setdefault(_normalize_greek_lemma(lemma), []).append(number)
+    return exact, normalized
+
+
+def _greek_strong_number(lemma):
+    exact, normalized = _greek_strong_index()
+    exact_candidates = exact.get(lemma, ())
+    if len(exact_candidates) == 1:
+        return exact_candidates[0]
+    if exact_candidates:
+        return None
+    candidates = normalized.get(_normalize_greek_lemma(lemma), ())
+    return candidates[0] if len(candidates) == 1 else None
+
+
+@lru_cache(maxsize=1)
+def _sbl_greek_strong_index():
+    database = "sbl.db" if (DB_DIR / "sbl.db").is_file() else "gnt.db"
+    with connect(database) as db:
+        tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        if "bible" not in tables:
+            raise ValueError(f"A base {database} não contém a tabela bible.")
+        columns = {row[1] for row in db.execute('PRAGMA table_info("bible")')}
+        if not {"content"}.issubset(columns):
+            raise ValueError(f"A tabela bible de {database} não contém a coluna content.")
+        if database == "gnt.db":
+            if "metadata" not in tables:
+                raise ValueError("Não foi possível confirmar que gnt.db contém o texto SBLGNT.")
+            metadata = dict(db.execute("SELECT k, v FROM metadata"))
+            if metadata.get("abbrev") != "SBLGNT":
+                raise ValueError("gnt.db não está identificado como SBLGNT.")
+        xml_rows = db.execute(
+            "SELECT content FROM bible WHERE content IS NOT NULL"
+        ).fetchall()
+        with connect("strongs.sqlite") as strongs_db:
+            valid_numbers = {
+                row[0] for row in strongs_db.execute(
+                    "SELECT number FROM strongs WHERE number LIKE 'G%'"
+                )
+            }
+
+    by_form = {}
+    for (xml_content,) in xml_rows:
+        root = ET.fromstring(xml_content)
+        for element in root.iter("w"):
+            form = "".join(element.itertext()).strip()
+            strong_value = element.get("strongs", "").strip()
+            if not form or not re.fullmatch(r"\d{5}", strong_value):
+                continue
+            number = f"G{int(strong_value)}"
+            if number not in valid_numbers or f"{int(number[1:]):05d}" != strong_value:
+                continue
+            by_form.setdefault(form, set()).add(number)
+    return {
+        form: next(iter(numbers))
+        for form, numbers in by_form.items()
+        if len(numbers) == 1
+    }
+
+
+def _sbl_greek_strong_number(form):
+    return _sbl_greek_strong_index().get(form)
+
+
+def _gnt_words(book_name, chapter, verse):
+    names = GNT_BOOKS.get(book_name)
+    if not names:
+        return [], "não há mapeamento para este livro"
+    with connect("gnt.db") as db:
+        tables = [
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        if not tables:
+            return [], "a base gnt.db está vazia"
+        if "bible" in tables:
+            columns = {row[1] for row in db.execute('PRAGMA table_info("bible")')}
+            if not {"book", "chapter", "verse", "content"}.issubset(columns):
+                return [], "o esquema XML da tabela bible não é reconhecido"
+            placeholders = ",".join("?" for _ in names)
+            row = db.execute(
+                f"""SELECT content FROM bible WHERE book IN ({placeholders})
+                    AND chapter = ? AND verse = ? LIMIT 1""",
+                (*names, chapter, verse),
+            ).fetchone()
+            if not row:
+                return [], None
+            root = ET.fromstring(row[0])
+            tokens = []
+            for element in root.iter("w"):
+                form = "".join(element.itertext()).strip()
+                lemma = element.get("lemma", "")
+                morphology = " ".join(
+                    part for part in (element.get("pos", ""), element.get("morph", "")) if part
+                )
+                strong = element.get("strongs", "").strip()
+                if strong:
+                    digits = re.search(r"\d+", strong)
+                    strong = f"G{int(digits.group())}" if digits else strong
+                tokens.append((form, lemma, morphology, strong or None))
+            morphologies = _morphologies(
+                [(lemma, morphology, strong) for _, lemma, morphology, strong in tokens],
+                [strong for _, _, _, strong in tokens],
+            )
+            return [
+                {"form": form, "lemma": lemma, "morphology": morphology}
+                for (form, lemma, _, _), morphology in zip(tokens, morphologies)
+            ], None
+        table = "content" if "content" in tables else tables[0]
+        columns = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+        candidates = {
+            "book": ("book_name", "BookName", "book"),
+            "chapter": ("chapter_nr", "Chapter", "chapter"),
+            "verse": ("verse_nr", "Verse", "verse"),
+            "index": ("word_nr", "WordIndex", "word_index"),
+            "form": ("word", "Form", "form"),
+            "lemma": ("word_root", "Lemma", "lemma"),
+            "morph": ("morphology", "Morphology"),
+        }
+        selected = {key: next((name for name in values if name in columns), None) for key, values in candidates.items()}
+        if any(selected[key] is None for key in ("book", "chapter", "verse", "form")):
+            return [], "o esquema de gnt.db não é reconhecido"
+        placeholders = ",".join("?" for _ in names)
+        order = f' ORDER BY "{selected["index"]}"' if selected["index"] else ""
+        fields = [selected["form"], selected["lemma"], selected["morph"]]
+        exprs = [f'"{field}"' if field else "''" for field in fields]
+        rows = db.execute(
+            f'''SELECT {", ".join(exprs)} FROM "{table}"
+                WHERE "{selected["book"]}" IN ({placeholders})
+                AND "{selected["chapter"]}" = ? AND "{selected["verse"]}" = ?{order}''',
+            (*names, chapter, verse),
+        ).fetchall()
+    morphologies = _morphologies([(lemma, morph, None) for _, lemma, morph in rows])
+    return [
+        {"form": form or "", "lemma": lemma or "", "morphology": morphology}
+        for (form, lemma, _), morphology in zip(rows, morphologies)
+    ], None
+
+
+def verse_detail(book, chapter, verse):
+    text = _verse_text(book, chapter, verse)
+    if text is None:
+        return None
+    source_name = OSHB_BOOKS[book.id - 1] if book.id <= 39 else None
+    hebrew = _oshb_words(source_name, chapter, verse) if source_name else []
+    greek_lxx = _lxx_words(source_name, chapter, verse) if source_name else []
+    greek_gnt, gnt_note = _gnt_words(_english_nt_book(book.id), chapter, verse) if book.id >= 40 else ([], None)
+    return {
+        "verse": Versiculo(book, chapter, verse, text, tuple(hebrew)),
+        "hebrew": hebrew,
+        "lxx": greek_lxx,
+        "gnt": greek_gnt,
+        "gnt_note": gnt_note,
+    }
+
+
+def _english_nt_book(book_id):
+    names = (
+        "Matthew", "Mark", "Luke", "John", "Acts", "Romans", "I Corinthians",
+        "II Corinthians", "Galatians", "Ephesians", "Philippians", "Colossians",
+        "I Thessalonians", "II Thessalonians", "I Timothy", "II Timothy", "Titus",
+        "Philemon", "Hebrews", "James", "I Peter", "II Peter", "I John",
+        "II John", "III John", "Jude", "Revelation",
+    )
+    index = book_id - 40
+    return names[index] if 0 <= index < len(names) else ""
+
+
+def _normalize(value):
+    normalized = unicodedata.normalize("NFD", value.casefold())
+    return "".join(
+        char for char in normalized
+        if unicodedata.category(char) != "Mn" and char != "/"
+    )
+
+
+def _strong_number(lemma):
+    match = re.search(r"(?:^|/)([HG]\d+)$", lemma or "")
+    return match.group(1) if match else None
+
+
+def search_ara(query, limit=30):
+    with connect("ARA.sqlite") as db:
+        rows = db.execute(
+            """SELECT b.id, b.name, v.chapter, v.verse, v.text
+               FROM verse v JOIN book b ON b.id = v.book_id
+               WHERE v.text LIKE ? COLLATE NOCASE
+               ORDER BY b.id, v.chapter, v.verse LIMIT ?""",
+            (f"%{query}%", limit),
+        ).fetchall()
+    return [
+        {"book": Livro(row[0], row[1], row[0], ""), "chapter": row[2], "number": row[3], "text": row[4]}
+        for row in rows
+    ]
+
+
+def search_reference(query):
+    match = re.fullmatch(r"\s*(.+?)\s+(\d+)\s*:\s*(\d+)\s*", query)
+    if not match:
+        return None
+    book_query, chapter, verse = match.groups()
+    normalized = _normalize(book_query).strip()
+    found = next((b for b in books() if _normalize(b.nome) == normalized), None)
+    if not found:
+        return None
+    return verse_detail(found, int(chapter), int(verse))
+
+
+def search_expression(query, limit=25):
+    expression = Expressao(tuple(query.split()))
+    target = tuple(_normalize(word) for word in expression.palavras)
+    if any(not word for word in target):
+        return []
+    with connect("OSHB.db") as db:
+        rows = db.execute(
+            """SELECT BookName, Chapter, Verse, WordIndex, Form, Lemma, Morphology
+               FROM Words ORDER BY BookName, Chapter, Verse, WordIndex"""
+        ).fetchall()
+    matches = []
+    current_reference = None
+    current_words = []
+    for row in rows:
+        reference = (row[0], row[1], row[2])
+        if reference != current_reference:
+            current_reference, current_words = reference, []
+        current_words.append(row)
+        if len(current_words) > len(target):
+            current_words.pop(0)
+        if len(current_words) == len(target) and tuple(
+            _normalize(word[4] or "") for word in current_words
+        ) == target:
+            matches.append((row[0], row[1], row[2], tuple(current_words)))
+    name_to_book = {OSHB_BOOKS[index]: book for index, book in enumerate(books()[:39])}
+    matches.sort(key=lambda item: (name_to_book[item[0]].id, item[1], item[2]))
+    results = []
+    for source_name, chapter, verse, words in matches[:limit]:
+        detail = verse_detail(name_to_book[source_name], chapter, verse)
+        if detail:
+            detail["match"] = words
+            results.append(detail)
+    return results

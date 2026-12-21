@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Busca{% endblock %}
+{% block content %}
+<section class="page-head section-wrap"><p class="eyebrow">PESQUISA NAS ESCRITURAS</p><h1>Buscar <i>no texto</i></h1>
+  <form class="hero-search search-page-form" action="{{ url_for('search') }}" method="get"><span class="search-icon">⌕</span><label class="sr-only" for="search-q">Referência ou palavras em português</label><input id="search-q" name="q" value="{{ query }}" placeholder="Ex.: João 3:16 ou uma palavra"><button>Buscar <span>→</span></button></form>
+</section>
+<section class="results section-wrap">
+  {% if reference_error %}
+    <p class="empty-state">Referência não encontrada. Confira o nome do livro, capítulo e versículo.</p>
+  {% elif reference %}
+    {% if reference.verse %}<h2>Referência encontrada</h2>{% include "reference_result.html" %}{% else %}<p class="empty-state">Referência não encontrada. Confira o nome do livro, capítulo e versículo.</p>{% endif %}
+  {% elif query %}
+    <div class="section-heading"><h2>Resultados em português</h2><span class="muted">{{ results|length }} encontrados (máximo 30)</span></div>
+    {% for result in results %}<a class="result-card" href="{{ url_for('show_verse', book_id=result.book.id, chapter=result.chapter, verse=result.number) }}"><span class="result-ref">{{ result.book.nome }} {{ result.chapter }}:{{ result.number }}</span><span>{{ result.text }}</span><span class="card-arrow">↗</span></a>{% else %}<p class="empty-state">Nenhum versículo correspondeu à busca. Tente outra palavra ou uma referência como “João 3:16”.</p>{% endfor %}
+  {% else %}<p class="empty-state">Busque por uma referência bíblica ou palavras em português.</p>{% endif %}
+</section>
+{% endblock %}

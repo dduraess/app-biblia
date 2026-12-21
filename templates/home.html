@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Biblioteca{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow"><span class="eyebrow-line"></span> LEITURA · LÍNGUAS ORIGINAIS · MORFOLOGIA</p>
+    <h1>Explore o texto.<br><i>Encontre as palavras.</i></h1>
+    <p class="hero-text">Uma jornada pelas Escrituras, do texto original às traduções — palavra por palavra.</p>
+    <form class="hero-search" action="{{ url_for('search') }}" method="get">
+      <span class="search-icon">⌕</span>
+      <label class="sr-only" for="hero-q">Busque referência ou palavra em português</label>
+      <input id="hero-q" name="q" placeholder="Ex.: João 3:16 ou “no princípio”">
+      <button>Buscar <span>→</span></button>
+    </form>
+    <a class="expression-link" href="{{ url_for('expression_search') }}">⌘ &nbsp; Buscar expressão hebraica <span>→</span></a>
+  </div>
+  <div class="hero-art" aria-hidden="true">
+    <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+    <div class="art-center"><span>בְּרֵאשִׁית</span><small>NO PRINCÍPIO</small></div>
+    <span class="art-note note-top">Gênesis 1:1</span><span class="art-note note-bottom">texto · contexto · sentido</span>
+    <span class="star star-one">✳</span><span class="star star-two">✦</span>
+  </div>
+</section>
+<section class="library section-wrap">
+  <div class="section-heading">
+    <div><p class="eyebrow">A BIBLIOTECA</p><h2>As Escrituras</h2></div>
+    <p class="muted">{{ books|length }} livros <span class="dot-separator">·</span> Antigo e Novo Testamentos</p>
+  </div>
+  {% for testament, group in [('Antigo Testamento', books|selectattr('testamento', 'equalto', 'Antigo Testamento')|list), ('Novo Testamento', books|selectattr('testamento', 'equalto', 'Novo Testamento')|list)] %}
+  <div class="testament-block">
+    <h3 class="testament-title"><span class="testament-icon">{% if loop.first %}✺{% else %}✧{% endif %}</span>{{ testament }}<span class="book-count">{{ group|length }} livros</span></h3>
+    <div class="book-grid">
+      {% for book in group %}
+      <a class="book-card" href="{{ url_for('show_book', book_id=book.id) }}">
+        <span class="book-number">{{ "%02d"|format(book.id) }}</span>
+        <span class="book-name">{{ book.nome }}</span><span class="card-arrow">↗</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}
