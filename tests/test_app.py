@@ -144,7 +144,54 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("V- 3AAI-S--", html)
         self.assertIn("G25", html)
         self.assertIn('id="gnt-word-1" role="tooltip"', html)
+        self.assertIn('data-concordance="lxx" data-strong="G25"', html)
         self.assertNotIn("Morfologia grega · GNT", html)
+
+    def test_greek_concordances_group_verses_and_count_repeated_words(self):
+        lxx_html = self.client.get("/versiculo/1/1/1").get_data(as_text=True)
+        self.assertIn('data-concordance="gnt" data-strong="G1722"', lxx_html)
+
+        gnt_data = self.client.get("/api/concordancia/gnt/G5207").get_json()
+        matthew = next(book for book in gnt_data["books"] if book["book"] == "Mateus")
+        chapter = next(item for item in matthew["chapters"] if item["chapter"] == 1)
+        verse = next(item for item in chapter["verses"] if item["verse"] == 1)
+        self.assertEqual(matthew["book_id"], 40)
+        self.assertEqual(verse["study_verse"], 1)
+        self.assertEqual(verse["occurrences"], 2)
+        self.assertEqual(sum(segment["highlight"] for segment in verse["segments"]), 2)
+        self.assertEqual(
+            chapter["occurrences"],
+            sum(item["occurrences"] for item in chapter["verses"]),
+        )
+        self.assertEqual(
+            matthew["occurrences"],
+            sum(item["occurrences"] for item in matthew["chapters"]),
+        )
+
+        lxx_data = self.client.get("/api/concordancia/lxx/G5207").get_json()
+        genesis = next(book for book in lxx_data["books"] if book["book"] == "Gênesis")
+        genesis_chapter = next(item for item in genesis["chapters"] if item["chapter"] == 4)
+        genesis_verse = next(item for item in genesis_chapter["verses"] if item["verse"] == 17)
+        self.assertEqual(genesis["book_id"], 1)
+        self.assertEqual(genesis_verse["study_verse"], 17)
+        self.assertEqual(genesis_verse["occurrences"], 1)
+        unmatched_verse = next(
+            item
+            for book in lxx_data["books"]
+            for chapter in book["chapters"]
+            for item in chapter["verses"]
+            if (book["book"], chapter["chapter"], item["verse"])
+            == ("Gênesis", 32, 33)
+        )
+        self.assertIsNone(unmatched_verse["study_verse"])
+        self.assertEqual(
+            len(genesis_chapter["verses"]),
+            len({item["verse"] for item in genesis_chapter["verses"]}),
+        )
+        self.assertEqual(
+            lxx_data["total_occurrences"],
+            sum(book["occurrences"] for book in lxx_data["books"]),
+        )
 
 
 if __name__ == "__main__":

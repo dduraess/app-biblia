@@ -173,14 +173,10 @@ def _lxx_words(book_name, chapter, verse):
                 ORDER BY CASE book_name {''.join(f' WHEN ? THEN {i}' for i, _ in enumerate(names))} ELSE 999 END, word_nr""",
             (*names, chapter, verse, *names),
         ).fetchall()
-    strong_codes = []
-    for form, lemma, _ in rows:
-        strong_code = _greek_strong_number(lemma)
-        if strong_code is None:
-            strong_code = _sbl_greek_strong_number(form)
-        if strong_code is None:
-            strong_code = _tbesg_greek_strong_number(lemma)
-        strong_codes.append(strong_code)
+    strong_codes = [
+        _lxx_strong_number_for_word(form, lemma)
+        for form, lemma, _ in rows
+    ]
     morphologies = _morphologies(
         [(lemma, morph, strong) for (_, lemma, morph), strong in zip(rows, strong_codes)],
         strong_codes,
@@ -380,6 +376,15 @@ def _sbl_greek_strong_number(form):
     return _sbl_greek_strong_index().get(form)
 
 
+def _lxx_strong_number_for_word(form, lemma):
+    strong_number = _greek_strong_number(lemma)
+    if strong_number is None:
+        strong_number = _sbl_greek_strong_number(form)
+    if strong_number is None:
+        strong_number = _tbesg_greek_strong_number(lemma)
+    return strong_number
+
+
 @lru_cache(maxsize=1)
 def _lxx_strong_pair_index():
     book_names = tuple(dict.fromkeys(
@@ -394,21 +399,12 @@ def _lxx_strong_pair_index():
         ).fetchall()
 
     pairs_by_lemma = {}
-    strong_by_lemma = {}
-    strong_by_form = {}
-    tbesg_by_lemma = {}
+    resolved_by_word = {}
     for form, lemma in rows:
-        if lemma not in strong_by_lemma:
-            strong_by_lemma[lemma] = _greek_strong_number(lemma)
-        strong_number = strong_by_lemma[lemma]
-        if strong_number is None:
-            if form not in strong_by_form:
-                strong_by_form[form] = _sbl_greek_strong_number(form)
-            strong_number = strong_by_form[form]
-        if strong_number is None:
-            if lemma not in tbesg_by_lemma:
-                tbesg_by_lemma[lemma] = _tbesg_greek_strong_number(lemma)
-            strong_number = tbesg_by_lemma[lemma]
+        pair = (form, lemma)
+        if pair not in resolved_by_word:
+            resolved_by_word[pair] = _lxx_strong_number_for_word(form, lemma)
+        strong_number = resolved_by_word[pair]
         if strong_number is None:
             continue
         for key in _tbesg_lemma_keys(lemma):
@@ -463,12 +459,7 @@ def _gnt_words(book_name, chapter, verse):
                 morphology = " ".join(
                     part for part in (element.get("pos", ""), element.get("morph", "")) if part
                 )
-                strong = element.get("strongs", "").strip()
-                if strong:
-                    digits = re.search(r"\d+", strong)
-                    strong = f"G{int(digits.group())}" if digits else strong
-                else:
-                    strong = _lxx_strong_number_for_lemma(lemma)
+                strong = _gnt_strong_number(element)
                 tokens.append((form, lemma, morphology, strong or None))
             morphologies = _morphologies(
                 [(lemma, morphology, strong) for _, lemma, morphology, strong in tokens],
@@ -490,7 +481,10 @@ def _gnt_words(book_name, chapter, verse):
             "morph": ("morphology", "Morphology"),
             "strong": ("strongs", "Strong", "strong"),
         }
-        selected = {key: next((name for name in values if name in columns), None) for key, values in candidates.items()}
+        selected = {
+            key: next((name for name in values if name in columns), None)
+            for key, values in candidates.items()
+        }
         if any(selected[key] is None for key in ("book", "chapter", "verse", "form")):
             return [], "o esquema de gnt.db não é reconhecido"
         placeholders = ",".join("?" for _ in names)
@@ -520,6 +514,229 @@ def _gnt_words(book_name, chapter, verse):
         {"form": form, "lemma": lemma, "morphology": morphology}
         for (form, lemma, _, _), morphology in zip(tokens, morphologies)
     ], None
+
+
+def _gnt_strong_number(element):
+    strong = element.get("strongs", "").strip()
+    if strong:
+        digits = re.search(r"\d+", strong)
+        return f"G{int(digits.group())}" if digits else strong
+    return _lxx_strong_number_for_lemma(element.get("lemma", ""))
+
+
+@lru_cache(maxsize=2)
+def _greek_concordance_index(corpus):
+    if corpus == "lxx":
+        corpus_books = LXX_BOOKS
+    elif corpus == "gnt":
+        corpus_books = GNT_BOOKS
+    else:
+        raise ValueError(f"Corpus grego não reconhecido: {corpus}")
+
+    alias_to_book = {
+        alias: book_name
+        for book_name, aliases in corpus_books.items()
+        for alias in aliases
+    }
+    placeholders = ",".join("?" for _ in alias_to_book)
+    verses = {}
+
+    if corpus == "lxx":
+        resolved_by_word = {}
+        with connect("lxx.db") as db:
+            rows = db.execute(
+                f"""SELECT book_name, chapter_nr, verse_nr, word, word_root
+                    FROM content WHERE book_name IN ({placeholders})
+                    ORDER BY book_name, chapter_nr, verse_nr, word_nr""",
+                tuple(alias_to_book),
+            )
+            for source_book, chapter, verse, form, lemma in rows:
+                book_name = alias_to_book[source_book]
+                chapter = _concordance_number(chapter)
+                verse = _concordance_number(verse)
+                key = (book_name, chapter, verse)
+                entry = verses.setdefault(key, {"segments": [], "counts": {}})
+                if entry["segments"]:
+                    _append_concordance_segment(entry["segments"], " ", None)
+                pair = (form, lemma)
+                if pair not in resolved_by_word:
+                    resolved_by_word[pair] = _lxx_strong_number_for_word(form, lemma)
+                strong_number = resolved_by_word[pair]
+                _append_concordance_segment(entry["segments"], form, strong_number)
+                if strong_number:
+                    entry["counts"][strong_number] = (
+                        entry["counts"].get(strong_number, 0) + 1
+                    )
+    else:
+        with connect("gnt.db") as db:
+            rows = db.execute(
+                "SELECT book, chapter, verse, content FROM bible ORDER BY book, chapter, verse"
+            )
+            for source_book, chapter, verse, content in rows:
+                book_name = alias_to_book.get(source_book)
+                if book_name is None:
+                    continue
+                chapter = _concordance_number(chapter)
+                verse = _concordance_number(verse)
+                key = (book_name, chapter, verse)
+                entry = verses.setdefault(key, {"segments": [], "counts": {}})
+                root = ET.fromstring(content)
+                if root.text:
+                    _append_concordance_segment(entry["segments"], root.text, None)
+                for element in root:
+                    if element.tag == "w":
+                        text = "".join(element.itertext())
+                        strong_number = _gnt_strong_number(element)
+                        _append_concordance_segment(
+                            entry["segments"], text, strong_number
+                        )
+                        if strong_number:
+                            entry["counts"][strong_number] = (
+                                entry["counts"].get(strong_number, 0) + 1
+                            )
+                    else:
+                        text = "".join(element.itertext())
+                        _append_concordance_segment(entry["segments"], text, None)
+                    if element.tail:
+                        _append_concordance_segment(
+                            entry["segments"], element.tail, None
+                        )
+
+    book_labels = {}
+    book_ids = {}
+    for book in books():
+        if corpus == "lxx" and book.id <= len(OSHB_BOOKS):
+            book_name = OSHB_BOOKS[book.id - 1]
+        elif corpus == "gnt" and book.id >= 40:
+            book_name = _english_nt_book(book.id)
+        else:
+            continue
+        book_labels[book_name] = book.nome
+        book_ids[book_name] = book.id
+
+    book_order = {book_name: index for index, book_name in enumerate(corpus_books)}
+    with connect("ARA.sqlite") as db:
+        available_studies = {
+            (book_id, chapter, verse)
+            for book_id, chapter, verse in db.execute(
+                "SELECT book_id, chapter, verse FROM verse"
+            )
+        }
+    by_strong = {}
+    for key, entry in verses.items():
+        for strong_number in entry["counts"]:
+            by_strong.setdefault(strong_number, []).append(key)
+    for keys in by_strong.values():
+        keys.sort(key=lambda key: (
+            book_order[key[0]],
+            _concordance_number_sort_key(key[1]),
+            _concordance_number_sort_key(key[2]),
+        ))
+
+    return {
+        "verses": verses,
+        "by_strong": by_strong,
+        "book_labels": book_labels,
+        "book_ids": book_ids,
+        "book_order": book_order,
+        "available_studies": available_studies,
+    }
+
+
+def _append_concordance_segment(segments, text, strong_number):
+    if not text:
+        return
+    if segments and segments[-1][1] == strong_number:
+        previous_text, _ = segments[-1]
+        segments[-1] = (previous_text + text, strong_number)
+    else:
+        segments.append((text, strong_number))
+
+
+def _concordance_number(value):
+    text = str(value)
+    return int(text) if text.isdecimal() else text
+
+
+def _concordance_number_sort_key(value):
+    match = re.fullmatch(r"(\d+)(.*)", str(value))
+    if match:
+        return 0, int(match.group(1)), match.group(2).casefold()
+    return 1, str(value).casefold(), ""
+
+
+def _concordance_study_verse(index, book_name, chapter, verse):
+    match = re.match(r"(\d+)", str(verse))
+    book_id = index["book_ids"].get(book_name)
+    if not match or book_id is None or not isinstance(chapter, int):
+        return None
+    study_verse = int(match.group(1))
+    return (
+        study_verse
+        if (book_id, chapter, study_verse) in index["available_studies"]
+        else None
+    )
+
+
+def greek_concordance(corpus, strong_number):
+    normalized_number = _normalize_greek_strong_number(strong_number)
+    if not normalized_number:
+        raise ValueError(f"Código Strong grego inválido: {strong_number}")
+
+    index = _greek_concordance_index(corpus)
+    grouped_books = {}
+    total_occurrences = 0
+    verse_keys = index["by_strong"].get(normalized_number, ())
+    for key in verse_keys:
+        book_name, chapter, verse_number = key
+        entry = index["verses"][key]
+        occurrences = entry["counts"][normalized_number]
+        book = grouped_books.setdefault(
+            book_name,
+            {
+                "book": index["book_labels"].get(book_name, book_name),
+                "book_id": index["book_ids"].get(book_name),
+                "occurrences": 0,
+                "chapters": {},
+            },
+        )
+        chapter_data = book["chapters"].setdefault(
+            chapter, {"chapter": chapter, "occurrences": 0, "verses": []}
+        )
+        chapter_data["verses"].append({
+            "verse": verse_number,
+            "study_verse": _concordance_study_verse(
+                index, book_name, chapter, verse_number
+            ),
+            "occurrences": occurrences,
+            "segments": [
+                {"text": text, "highlight": number == normalized_number}
+                for text, number in entry["segments"]
+            ],
+        })
+        book["occurrences"] += occurrences
+        chapter_data["occurrences"] += occurrences
+        total_occurrences += occurrences
+
+    result_books = []
+    for book_name in sorted(
+        grouped_books, key=lambda name: index["book_order"][name]
+    ):
+        book = grouped_books[book_name]
+        book["chapters"] = [
+            book["chapters"][chapter]
+            for chapter in sorted(
+                book["chapters"], key=_concordance_number_sort_key
+            )
+        ]
+        result_books.append(book)
+
+    return {
+        "strong": normalized_number,
+        "total_occurrences": total_occurrences,
+        "verse_count": len(verse_keys),
+        "books": result_books,
+    }
 
 
 def verse_detail(book, chapter, verse):

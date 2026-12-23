@@ -1,10 +1,11 @@
 import re
 
-from flask import Flask, abort, render_template, request, url_for
+from flask import Flask, abort, jsonify, render_template, request, url_for
 
 from bible_data import (
     books,
     chapters,
+    greek_concordance,
     get_book,
     search_ara,
     search_expression,
@@ -61,6 +62,13 @@ def show_verse(book_id, chapter, verse):
     if not detail:
         abort(404)
     return render_template("verse.html", **detail)
+
+
+@app.get("/api/concordancia/<corpus>/<strong>")
+def show_greek_concordance(corpus, strong):
+    if corpus not in {"lxx", "gnt"} or not re.fullmatch(r"G\d+", strong):
+        abort(404)
+    return jsonify(greek_concordance(corpus, strong))
 
 
 @app.get("/buscar")

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ verse.livro.nome }} {{ verse.capitulo }}:{{ verse.numero }}{% endblock %}
-{% macro word_token(word, lang, rtl=false, tooltip_id='') -%}
-<span class="word-token" tabindex="0" lang="{{ lang }}" aria-describedby="{{ tooltip_id }}"{% if rtl %} dir="rtl"{% endif %}>
+{% macro word_token(word, lang, rtl=false, tooltip_id='', concordance='') -%}
+<span class="word-token" tabindex="0" lang="{{ lang }}" aria-describedby="{{ tooltip_id }}"{% if rtl %} dir="rtl"{% endif %}{% if concordance %} role="button" data-concordance="{{ concordance }}" data-strong="{{ word.morphology.strong }}" aria-controls="greek-concordance" aria-label="Abrir concordância grega para {{ word.form }}"{% endif %}>
   <span class="word-form">{{ word.form }}</span>
   <span class="word-tooltip" id="{{ tooltip_id }}" role="tooltip">
     <span><strong>Lema</strong><span lang="{{ lang }}"{% if rtl %} dir="rtl"{% endif %}>{{ word.morphology.lema or word.lemma or '—' }}</span></span>
@@ -21,10 +21,18 @@
   {% if hebrew or lxx or gnt %}
   <div class="parallel-grid">
     {% if hebrew %}<article class="translation-card"><div class="translation-label"><span class="lang-dot hebrew-dot"></span> HEBRAICO <span class="lang-name">OSHB</span></div><p class="original-text" dir="rtl" lang="he">{% for word in hebrew %}{{ word_token(word, 'he', true, 'hebrew-word-' ~ loop.index) }}{% endfor %}</p></article>{% endif %}
-    {% if lxx %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index) }}{% endfor %}</p></article>{% endif %}
-    {% if gnt %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index) }}{% endfor %}</p></article>{% endif %}
+    {% if lxx %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index, 'gnt') }}{% endfor %}</p></article>{% endif %}
+    {% if gnt %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index, 'lxx') }}{% endfor %}</p></article>{% endif %}
   </div>
   {% endif %}
+  <section class="translation-card concordance-section" id="greek-concordance" hidden role="region" aria-labelledby="greek-concordance-title">
+    <div class="section-heading">
+      <h2 class="concordance-title" id="greek-concordance-title"></h2>
+      <span class="concordance-strong" id="greek-concordance-strong"></span>
+    </div>
+    <div class="concordance-status" id="greek-concordance-status" role="status" aria-live="polite"></div>
+    <div class="table-scroll" id="greek-concordance-results"></div>
+  </section>
   {% if gnt_note %}<p class="source-note">Texto grego do Novo Testamento indisponível: {{ gnt_note }}.</p>{% endif %}
 </section>
 <script src="{{ url_for('static', filename='tooltip.js') }}" defer></script>
