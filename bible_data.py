@@ -617,9 +617,9 @@ def _greek_concordance_index(corpus):
     book_order = {book_name: index for index, book_name in enumerate(corpus_books)}
     with connect("ARA.sqlite") as db:
         available_studies = {
-            (book_id, chapter, verse)
-            for book_id, chapter, verse in db.execute(
-                "SELECT book_id, chapter, verse FROM verse"
+            (book_id, chapter, verse): text
+            for book_id, chapter, verse, text in db.execute(
+                "SELECT book_id, chapter, verse, text FROM verse"
             )
         }
     by_strong = {}
@@ -703,11 +703,19 @@ def greek_concordance(corpus, strong_number):
         chapter_data = book["chapters"].setdefault(
             chapter, {"chapter": chapter, "occurrences": 0, "verses": []}
         )
+        study_verse = _concordance_study_verse(
+            index, book_name, chapter, verse_number
+        )
+        book_id = index["book_ids"].get(book_name)
+        ara_text = (
+            index["available_studies"].get((book_id, chapter, study_verse), "")
+            if study_verse is not None and book_id is not None
+            else ""
+        )
         chapter_data["verses"].append({
             "verse": verse_number,
-            "study_verse": _concordance_study_verse(
-                index, book_name, chapter, verse_number
-            ),
+            "study_verse": study_verse,
+            "ara_text": ara_text,
             "occurrences": occurrences,
             "segments": [
                 {"text": text, "highlight": number == normalized_number}

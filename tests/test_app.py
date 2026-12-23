@@ -157,6 +157,10 @@ class BibleAppTests(unittest.TestCase):
         verse = next(item for item in chapter["verses"] if item["verse"] == 1)
         self.assertEqual(matthew["book_id"], 40)
         self.assertEqual(verse["study_verse"], 1)
+        self.assertEqual(
+            verse["ara_text"],
+            "Livro da genealogia de Jesus Cristo, filho de Davi, filho de Abraão.",
+        )
         self.assertEqual(verse["occurrences"], 2)
         self.assertEqual(sum(segment["highlight"] for segment in verse["segments"]), 2)
         self.assertEqual(

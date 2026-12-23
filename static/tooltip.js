@@ -127,6 +127,7 @@
             link.href =
               `/versiculo/${book.book_id}/${chapter.chapter}/${verse.study_verse}`;
             link.textContent = verse.verse;
+            link.title = `ARA: ${verse.ara_text}`;
             link.setAttribute(
               "aria-label",
               `Abrir estudo de ${book.book} ${chapter.chapter}:${verse.verse}`,
