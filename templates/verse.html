@@ -7,7 +7,7 @@
     <span><strong>Lema</strong><span lang="{{ lang }}"{% if rtl %} dir="rtl"{% endif %}>{{ word.morphology.lema or word.lemma or '—' }}</span></span>
     <span><strong>Código morfológico</strong><span>{{ word.morphology.codigo or '—' }}</span></span>
     <span><strong>Strong</strong><span>{{ word.morphology.strong or '—' }}</span></span>
-    <span><strong>Descrição / transliteração</strong><span>{{ word.morphology.descricao or word.morphology.transliteracao or '—' }}{% if word.morphology.descricao and word.morphology.transliteracao %} · {{ word.morphology.transliteracao }}{% endif %}</span></span>
+    <span class="word-tooltip-description"><strong>Descrição</strong><span>{{ word.morphology.descricao or '—' }}</span></span>
   </span>
 </span>
 {%- endmacro %}
@@ -22,7 +22,7 @@
   <div class="parallel-grid">
     {% if hebrew %}<article class="translation-card"><div class="translation-label"><span class="lang-dot hebrew-dot"></span> HEBRAICO <span class="lang-name">OSHB</span></div><p class="original-text" dir="rtl" lang="he">{% for word in hebrew %}{{ word_token(word, 'he', true, 'hebrew-word-' ~ loop.index) }}{% endfor %}</p></article>{% endif %}
     {% if lxx %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index, 'gnt') }}{% endfor %}</p></article>{% endif %}
-    {% if gnt %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index, 'lxx') }}{% endfor %}</p></article>{% endif %}
+    {% if gnt %}<article class="translation-card gnt-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index, 'lxx') }}{% endfor %}</p></article>{% endif %}
   </div>
   {% endif %}
   <section class="translation-card concordance-section" id="greek-concordance" hidden role="region" aria-labelledby="greek-concordance-title">

@@ -32,7 +32,7 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("<strong>Lema</strong>", html)
         self.assertIn("<strong>Código morfológico</strong>", html)
         self.assertIn("<strong>Strong</strong>", html)
-        self.assertIn("<strong>Descrição / transliteração</strong>", html)
+        self.assertIn("<strong>Descrição</strong>", html)
         self.assertNotIn("Morfologia hebraica", html)
         self.assertNotIn("Morfologia grega · LXX", html)
 
@@ -144,6 +144,7 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("V- 3AAI-S--", html)
         self.assertIn("G25", html)
         self.assertIn('id="gnt-word-1" role="tooltip"', html)
+        self.assertIn('class="translation-card gnt-card"', html)
         self.assertIn('data-concordance="lxx" data-strong="G25"', html)
         self.assertNotIn("Morfologia grega · GNT", html)
 

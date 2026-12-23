@@ -160,8 +160,8 @@
         chapterTotal.className = "concordance-subtotal";
         const chapterLabel = document.createElement("td");
         chapterLabel.colSpan = 4;
-        chapterLabel.textContent = `Subtotal do capítulo ${chapter.chapter}`;
         const chapterCount = document.createElement("td");
+        chapterCount.className = "concordance-count";
         chapterCount.textContent = chapter.occurrences.toLocaleString("pt-BR");
         chapterTotal.append(chapterLabel, chapterCount);
         body.append(chapterTotal);
@@ -171,8 +171,8 @@
       bookTotal.className = "concordance-book-total";
       const bookLabel = document.createElement("td");
       bookLabel.colSpan = 4;
-      bookLabel.textContent = `Subtotal de ${book.book}`;
       const bookCount = document.createElement("td");
+      bookCount.className = "concordance-count";
       bookCount.textContent = book.occurrences.toLocaleString("pt-BR");
       bookTotal.append(bookLabel, bookCount);
       body.append(bookTotal);
