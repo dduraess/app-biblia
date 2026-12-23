@@ -25,3 +25,5 @@ htmlcov/
 # Prompt-history exports copied into the project
 .copilot/
 .prompt-history/
+.DS_Store
+.DS_Store/

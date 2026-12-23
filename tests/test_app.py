@@ -1,7 +1,11 @@
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+import bible_data
 from app import app
-from bible_data import _greek_strong_number, _lxx_words, search_expression
+from bible_data import _gnt_words, _greek_strong_number, _lxx_words, search_expression
 from models import Expressao
 
 
@@ -56,6 +60,74 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("ἐν", html)
         self.assertEqual(_greek_strong_number("ἀρχή"), "G746")
         self.assertIsNone(_greek_strong_number("ἄπειμι"))
+
+    def test_lxx_compound_lemma_matches_tokenized_strong_lemma(self):
+        words = _lxx_words("I Kings", 1, 1)
+        compound = next(word for word in words if word["form"] == "προβεβηκὼς")
+        self.assertEqual(compound["morphology"].strong, "G4260")
+        self.assertIn("walk forward", compound["morphology"].descricao)
+        self.assertEqual(_greek_strong_number("ΒΑΙΝΩ, ΠΡΟ"), "G4260")
+
+    def test_tbesg_lexicon_enriches_lxx_and_gnt_tooltips(self):
+        source = (
+            "eStrong\tdStrong\tuStrong\tGreek\tTransliteration\tMorph\tGloss\tDefinition\n"
+            "G1138\tG1138\tG1138\tΔαυείδ, Δαυίδ\tDauid\tN:N-M-P\tDavid\t"
+            "<b>TBESG LXX fixture</b> &amp; plain text\n"
+            "G0025\tG0025\tG0025\tἀγαπάω\tagapaō\tG:V\tto love\t"
+            "<b>TBESG GNT fixture</b> &amp; plain text\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tbesg.txt"
+            path.write_text(source, encoding="utf-8")
+            with patch.object(bible_data, "TBESG_LEXICON_PATH", path):
+                bible_data._tbesg_index.cache_clear()
+                bible_data._lxx_strong_pair_index.cache_clear()
+                bible_data._lxx_strong_number_for_lemma.cache_clear()
+                try:
+                    self.assertIsNone(_greek_strong_number("Δαυίδ"))
+                    self.assertEqual(bible_data._tbesg_greek_strong_number("ΔΑΥΙΔ"), "G1138")
+                    david = next(
+                        word for word in _lxx_words("I Kings", 1, 1)
+                        if word["form"] == "Δαυιδ"
+                    )
+                    self.assertEqual(david["morphology"].strong, "G1138")
+                    self.assertIn("TBESG LXX fixture", david["morphology"].descricao)
+
+                    gnt_missing, note = _gnt_words("Matthew", 1, 1)
+                    david_in_gnt = next(
+                        word for word in gnt_missing if word["lemma"] == "Δαυίδ"
+                    )
+                    self.assertIsNone(note)
+                    self.assertEqual(david_in_gnt["morphology"].strong, "G1138")
+
+                    gnt, note = _gnt_words("John", 3, 16)
+                    love = next(word for word in gnt if word["form"] == "ἠγάπησεν")
+                    self.assertIsNone(note)
+                    self.assertEqual(love["morphology"].strong, "G25")
+                    self.assertIn("TBESG GNT fixture", love["morphology"].descricao)
+                    self.assertNotIn("<b>", love["morphology"].descricao)
+                    self.assertIn("& plain text", love["morphology"].descricao)
+                finally:
+                    bible_data._tbesg_index.cache_clear()
+                    bible_data._lxx_strong_pair_index.cache_clear()
+                    bible_data._lxx_strong_number_for_lemma.cache_clear()
+
+    def test_gnt_lxx_fallback_rejects_ambiguous_or_missing_candidates(self):
+        lemma = "οὔ"
+        keys = bible_data._tbesg_lemma_keys(lemma)
+        bible_data._lxx_strong_number_for_lemma.cache_clear()
+        try:
+            with patch.object(
+                bible_data,
+                "_lxx_strong_pair_index",
+                return_value={key: frozenset({"G3756", "G3757"}) for key in keys},
+            ):
+                self.assertIsNone(bible_data._lxx_strong_number_for_lemma(lemma))
+            bible_data._lxx_strong_number_for_lemma.cache_clear()
+            with patch.object(bible_data, "_lxx_strong_pair_index", return_value={}):
+                self.assertIsNone(bible_data._lxx_strong_number_for_lemma(lemma))
+        finally:
+            bible_data._lxx_strong_number_for_lemma.cache_clear()
 
     def test_sbl_word_form_incrementally_fills_missing_lxx_lemma(self):
         words = _lxx_words("I Kings", 1, 2)

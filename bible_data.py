@@ -1,15 +1,30 @@
-from contextlib import contextmanager
-from functools import lru_cache
+import csv
+import html
+import logging
+import os
 import re
 import sqlite3
 import unicodedata
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from functools import lru_cache
+from itertools import permutations
 from pathlib import Path
 
 from models import Capitulo, Expressao, Livro, Morfologia, Versiculo
 
 
 DB_DIR = Path(__file__).resolve().parent / "db"
+TBESG_LEXICON_PATH = Path(
+    os.environ.get(
+        "TBESG_LEXICON_PATH",
+        Path(__file__).resolve().parent.parent
+        / "STEPBible-Data"
+        / "Lexicons"
+        / "TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt",
+    )
+)
+logger = logging.getLogger(__name__)
 OSHB_BOOKS = (
     "Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy", "Joshua",
     "Judges", "Ruth", "I Samuel", "II Samuel", "I Kings", "II Kings",
@@ -105,15 +120,28 @@ def _morphologies(rows, strong_codes=()):
                 )
             }
     return [
-        Morfologia(
-            code or "",
-            strong_by_number.get(strong_code, (lemma or "", "", ""))[0] or lemma or "",
-            strong_code or "",
-            strong_by_number.get(strong_code, ("", "", ""))[1] or "",
-            strong_by_number.get(strong_code, ("", "", ""))[2] or "",
-        )
+        _morphology_with_greek_lexicon(lemma, code, strong_code, strong_by_number)
         for lemma, code, strong_code in rows
     ]
+
+
+def _morphology_with_greek_lexicon(lemma, code, strong_code, strong_by_number):
+    strong_entry = strong_by_number.get(strong_code, ("", "", ""))
+    tbesg_entry = _tbesg_entry(strong_code, lemma) if strong_code else None
+    dictionary_text = []
+    if strong_entry[2]:
+        dictionary_text.append(strong_entry[2])
+    if tbesg_entry:
+        for text in (tbesg_entry["gloss"], tbesg_entry["definition"]):
+            if text and text not in dictionary_text:
+                dictionary_text.append(text)
+    return Morfologia(
+        code or "",
+        strong_entry[0] or (tbesg_entry["lemma"] if tbesg_entry else "") or lemma or "",
+        strong_code or "",
+        strong_entry[1] or (tbesg_entry["transliteration"] if tbesg_entry else ""),
+        " · ".join(dictionary_text),
+    )
 
 
 def _oshb_words(book_name, chapter, verse):
@@ -150,6 +178,8 @@ def _lxx_words(book_name, chapter, verse):
         strong_code = _greek_strong_number(lemma)
         if strong_code is None:
             strong_code = _sbl_greek_strong_number(form)
+        if strong_code is None:
+            strong_code = _tbesg_greek_strong_number(lemma)
         strong_codes.append(strong_code)
     morphologies = _morphologies(
         [(lemma, morph, strong) for (_, lemma, morph), strong in zip(rows, strong_codes)],
@@ -166,6 +196,97 @@ def _normalize_greek_lemma(lemma):
     return "".join(char for char in normalized if unicodedata.category(char) != "Mn")
 
 
+def _tokenize_greek_lemma(lemma):
+    return re.findall(r"[^\W\d_]+", _normalize_greek_lemma(lemma), re.UNICODE)
+
+
+@lru_cache(maxsize=32768)
+def _tbesg_lemma_keys(lemma):
+    tokens = _tokenize_greek_lemma(lemma or "")
+    return frozenset(
+        "".join(token_order) for token_order in permutations(tokens)
+    ) if tokens else frozenset()
+
+
+def _normalize_greek_strong_number(number):
+    match = re.fullmatch(r"G0*(\d+)", number or "")
+    return f"G{int(match.group(1))}" if match else None
+
+
+def _plain_dictionary_text(value):
+    text = re.sub(r"<br\s*/?>", " ", value or "", flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]*>", " ", text)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+@lru_cache(maxsize=1)
+def _tbesg_index():
+    if not TBESG_LEXICON_PATH.is_file():
+        logger.warning(
+            "TBESG lexicon not found at %s; Greek dictionary enrichment is unavailable.",
+            TBESG_LEXICON_PATH,
+        )
+        return {}, {}
+
+    entries_by_number = {}
+    numbers_by_lemma = {}
+    with TBESG_LEXICON_PATH.open(encoding="utf-8-sig", newline="") as lexicon:
+        for fields in csv.reader(lexicon, delimiter="\t"):
+            if len(fields) < 8:
+                continue
+            number = _normalize_greek_strong_number(fields[0])
+            if not number:
+                continue
+            lemmas = tuple(part.strip() for part in fields[3].split(",") if part.strip())
+            lemma_keys = frozenset(
+                key for candidate in lemmas for key in _tbesg_lemma_keys(candidate)
+            )
+            entry = {
+                "lemma": lemmas[0] if lemmas else "",
+                "lemmas": lemmas,
+                "lemma_keys": lemma_keys,
+                "transliteration": fields[4].strip(),
+                "gloss": fields[6].strip(),
+                "definition": _plain_dictionary_text(fields[7]),
+            }
+            entries_by_number.setdefault(number, []).append(entry)
+            for key in lemma_keys:
+                numbers_by_lemma.setdefault(key, set()).add(number)
+
+    if not entries_by_number:
+        raise ValueError(f"TBESG lexicon contains no valid entries: {TBESG_LEXICON_PATH}")
+    return entries_by_number, numbers_by_lemma
+
+
+def _tbesg_greek_strong_number(lemma):
+    _, numbers_by_lemma = _tbesg_index()
+    candidates = {
+        number
+        for key in _tbesg_lemma_keys(lemma)
+        for number in numbers_by_lemma.get(key, ())
+    }
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def _tbesg_entry(strong_code, lemma):
+    number = _normalize_greek_strong_number(strong_code)
+    if not number:
+        return None
+    entries_by_number, _ = _tbesg_index()
+    entries = entries_by_number.get(number, ())
+    if not entries:
+        return None
+
+    lemma_keys = _tbesg_lemma_keys(lemma)
+    matching = [
+        entry for entry in entries
+        if lemma_keys.intersection(entry["lemma_keys"])
+    ]
+    if matching:
+        return matching[0]
+    return entries[0] if len(entries) == 1 else None
+
+
 @lru_cache(maxsize=1)
 def _greek_strong_index():
     with connect("strongs.sqlite") as db:
@@ -175,21 +296,35 @@ def _greek_strong_index():
         ).fetchall()
     exact = {}
     normalized = {}
+    tokenized = {}
     for number, lemma in rows:
         exact.setdefault(lemma, []).append(number)
         normalized.setdefault(_normalize_greek_lemma(lemma), []).append(number)
-    return exact, normalized
+        tokens = _tokenize_greek_lemma(lemma)
+        if tokens:
+            tokenized.setdefault("".join(tokens), []).append(number)
+    return exact, normalized, tokenized
 
 
 def _greek_strong_number(lemma):
-    exact, normalized = _greek_strong_index()
+    exact, normalized, tokenized = _greek_strong_index()
     exact_candidates = exact.get(lemma, ())
     if len(exact_candidates) == 1:
         return exact_candidates[0]
     if exact_candidates:
         return None
     candidates = normalized.get(_normalize_greek_lemma(lemma), ())
-    return candidates[0] if len(candidates) == 1 else None
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        return None
+    tokens = _tokenize_greek_lemma(lemma)
+    tokenized_candidates = {
+        number
+        for token_order in permutations(tokens)
+        for number in tokenized.get("".join(token_order), ())
+    }
+    return next(iter(tokenized_candidates)) if len(tokenized_candidates) == 1 else None
 
 
 @lru_cache(maxsize=1)
@@ -245,6 +380,57 @@ def _sbl_greek_strong_number(form):
     return _sbl_greek_strong_index().get(form)
 
 
+@lru_cache(maxsize=1)
+def _lxx_strong_pair_index():
+    book_names = tuple(dict.fromkeys(
+        name for aliases in LXX_BOOKS.values() for name in aliases
+    ))
+    placeholders = ",".join("?" for _ in book_names)
+    with connect("lxx.db") as db:
+        rows = db.execute(
+            f"""SELECT word, word_root FROM content
+                WHERE book_name IN ({placeholders})""",
+            book_names,
+        ).fetchall()
+
+    pairs_by_lemma = {}
+    strong_by_lemma = {}
+    strong_by_form = {}
+    tbesg_by_lemma = {}
+    for form, lemma in rows:
+        if lemma not in strong_by_lemma:
+            strong_by_lemma[lemma] = _greek_strong_number(lemma)
+        strong_number = strong_by_lemma[lemma]
+        if strong_number is None:
+            if form not in strong_by_form:
+                strong_by_form[form] = _sbl_greek_strong_number(form)
+            strong_number = strong_by_form[form]
+        if strong_number is None:
+            if lemma not in tbesg_by_lemma:
+                tbesg_by_lemma[lemma] = _tbesg_greek_strong_number(lemma)
+            strong_number = tbesg_by_lemma[lemma]
+        if strong_number is None:
+            continue
+        for key in _tbesg_lemma_keys(lemma):
+            pairs_by_lemma.setdefault(key, set()).add(strong_number)
+
+    return {
+        key: frozenset(numbers)
+        for key, numbers in pairs_by_lemma.items()
+    }
+
+
+@lru_cache(maxsize=4096)
+def _lxx_strong_number_for_lemma(lemma):
+    pair_index = _lxx_strong_pair_index()
+    candidates = {
+        number
+        for key in _tbesg_lemma_keys(lemma)
+        for number in pair_index.get(key, ())
+    }
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
 def _gnt_words(book_name, chapter, verse):
     names = GNT_BOOKS.get(book_name)
     if not names:
@@ -281,6 +467,8 @@ def _gnt_words(book_name, chapter, verse):
                 if strong:
                     digits = re.search(r"\d+", strong)
                     strong = f"G{int(digits.group())}" if digits else strong
+                else:
+                    strong = _lxx_strong_number_for_lemma(lemma)
                 tokens.append((form, lemma, morphology, strong or None))
             morphologies = _morphologies(
                 [(lemma, morphology, strong) for _, lemma, morphology, strong in tokens],
@@ -300,13 +488,16 @@ def _gnt_words(book_name, chapter, verse):
             "form": ("word", "Form", "form"),
             "lemma": ("word_root", "Lemma", "lemma"),
             "morph": ("morphology", "Morphology"),
+            "strong": ("strongs", "Strong", "strong"),
         }
         selected = {key: next((name for name in values if name in columns), None) for key, values in candidates.items()}
         if any(selected[key] is None for key in ("book", "chapter", "verse", "form")):
             return [], "o esquema de gnt.db não é reconhecido"
         placeholders = ",".join("?" for _ in names)
         order = f' ORDER BY "{selected["index"]}"' if selected["index"] else ""
-        fields = [selected["form"], selected["lemma"], selected["morph"]]
+        fields = [
+            selected["form"], selected["lemma"], selected["morph"], selected["strong"]
+        ]
         exprs = [f'"{field}"' if field else "''" for field in fields]
         rows = db.execute(
             f'''SELECT {", ".join(exprs)} FROM "{table}"
@@ -314,10 +505,20 @@ def _gnt_words(book_name, chapter, verse):
                 AND "{selected["chapter"]}" = ? AND "{selected["verse"]}" = ?{order}''',
             (*names, chapter, verse),
         ).fetchall()
-    morphologies = _morphologies([(lemma, morph, None) for _, lemma, morph in rows])
+    tokens = []
+    for form, lemma, morph, raw_strong in rows:
+        digits = re.search(r"\d+", str(raw_strong or ""))
+        strong = f"G{int(digits.group())}" if digits else None
+        if strong is None:
+            strong = _lxx_strong_number_for_lemma(lemma or "")
+        tokens.append((form or "", lemma or "", morph or "", strong))
+    morphologies = _morphologies(
+        [(lemma, morph, strong) for _, lemma, morph, strong in tokens],
+        [strong for _, _, _, strong in tokens],
+    )
     return [
-        {"form": form or "", "lemma": lemma or "", "morphology": morphology}
-        for (form, lemma, _), morphology in zip(rows, morphologies)
+        {"form": form, "lemma": lemma, "morphology": morphology}
+        for (form, lemma, _, _), morphology in zip(tokens, morphologies)
     ], None
 
 

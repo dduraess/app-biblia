@@ -18,7 +18,9 @@ Abra <http://127.0.0.1:5000>. As bases SQLite originais devem permanecer em `db/
 - Navegação por testamento, livro, capítulo e versículo, usando `ARA.sqlite`.
 - Busca por referência (`João 3:16`) e por texto em português.
 - Consulta do hebraico OSHB, da Septuaginta LXX e da morfologia do dicionário Strong.
-- Complemento incremental dos Strong da LXX pelo lema e, quando não há correspondência, pela forma grega validada no XML SBLGNT.
+- Complemento dos Strong da LXX pelo lema, pela forma validada no XML SBLGNT e pelo léxico grego TBESG.
 - Busca por expressões hebraicas contíguas com no mínimo duas palavras, comparando o versículo correspondente em LXX e ARA.
 
 As correspondências entre traduções são feitas no nível de capítulo e versículo, não como alinhamento lexical palavra a palavra. A aplicação lê o XML de palavras, lemas, códigos morfológicos e Strong da tabela `bible` em `db/sbl.db`, quando disponível; caso contrário, usa `db/gnt.db` apenas se os metadados identificarem o texto como SBLGNT. O Strong XML só é aproveitado se tiver cinco dígitos, corresponder a um `number` grego existente em `strongs.sqlite` e for único para a forma encontrada. Nenhuma base original é alterada.
+
+O léxico [TBESG](https://github.com/STEPBible/STEPBible-Data) é lido sob demanda de `../STEPBible-Data/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt`; defina `TBESG_LEXICON_PATH` para usar outro local. A aplicação normaliza acentos e caixa, tokeniza os lemas gregos e considera a ordem dos componentes em compostos. Usa `eStrong` para manter compatibilidade com Strong: na LXX, consulta o lema após as correspondências existentes; no GNT, usa o código Strong do XML e, quando ausente, o par lemma–Strong da LXX normalizado e tokenizado, somente se houver um candidato único. A transliteração, o gloss e a definição TBESG complementam os dados de `strongs.sqlite`. Se o arquivo não estiver disponível, a aplicação registra um aviso e mantém os mapeamentos anteriores.
