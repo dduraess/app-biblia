@@ -28,3 +28,11 @@ htmlcov/
 .DS_Store
 .DS_Store/
 db/.~lock.alinha_ara.tsv#
+
+# Node.js
+node_modules/
+.npm/
+.node_repl_history
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*

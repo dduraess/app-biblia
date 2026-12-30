@@ -115,7 +115,7 @@ def _morphologies(rows, strong_codes=()):
         with connect("strongs.sqlite") as db:
             strong_by_number = {
                 row[0]: row[1:] for row in db.execute(
-                    f"SELECT number, lemma, xlit, description FROM strongs WHERE number IN ({placeholders})",
+                    f"SELECT number, lemma, xlit, pronounce, description FROM strongs WHERE number IN ({placeholders})",
                     codes,
                 )
             }
@@ -126,11 +126,11 @@ def _morphologies(rows, strong_codes=()):
 
 
 def _morphology_with_greek_lexicon(lemma, code, strong_code, strong_by_number):
-    strong_entry = strong_by_number.get(strong_code, ("", "", ""))
+    strong_entry = strong_by_number.get(strong_code, ("", "", "", ""))
     tbesg_entry = _tbesg_entry(strong_code, lemma) if strong_code else None
     dictionary_text = []
-    if strong_entry[2]:
-        dictionary_text.append(strong_entry[2])
+    if strong_entry[3]:
+        dictionary_text.append(strong_entry[3])
     if tbesg_entry:
         for text in (tbesg_entry["gloss"], tbesg_entry["definition"]):
             if text and text not in dictionary_text:
@@ -140,6 +140,7 @@ def _morphology_with_greek_lexicon(lemma, code, strong_code, strong_by_number):
         strong_entry[0] or (tbesg_entry["lemma"] if tbesg_entry else "") or lemma or "",
         strong_code or "",
         strong_entry[1] or (tbesg_entry["transliteration"] if tbesg_entry else ""),
+        strong_entry[2] or "",
         " · ".join(dictionary_text),
     )
 
@@ -755,12 +756,38 @@ def verse_detail(book, chapter, verse):
     hebrew = _oshb_words(source_name, chapter, verse) if source_name else []
     greek_lxx = _lxx_words(source_name, chapter, verse) if source_name else []
     greek_gnt, gnt_note = _gnt_words(_english_nt_book(book.id), chapter, verse) if book.id >= 40 else ([], None)
+    with connect("ARA.sqlite") as db:
+        verse_keys = db.execute(
+            "SELECT book_id, chapter, verse FROM verse "
+            "ORDER BY book_id, chapter, verse"
+        ).fetchall()
+    current_index = next(
+        (
+            index
+            for index, key in enumerate(verse_keys)
+            if key == (book.id, chapter, verse)
+        ),
+        None,
+    )
+    previous_verse = None
+    next_verse = None
+    if current_index is not None:
+        if current_index > 0:
+            previous_verse = dict(
+                zip(("book_id", "chapter", "verse"), verse_keys[current_index - 1])
+            )
+        if current_index + 1 < len(verse_keys):
+            next_verse = dict(
+                zip(("book_id", "chapter", "verse"), verse_keys[current_index + 1])
+            )
     return {
         "verse": Versiculo(book, chapter, verse, text, tuple(hebrew)),
         "hebrew": hebrew,
         "lxx": greek_lxx,
         "gnt": greek_gnt,
         "gnt_note": gnt_note,
+        "previous_verse": previous_verse,
+        "next_verse": next_verse,
     }
 
 

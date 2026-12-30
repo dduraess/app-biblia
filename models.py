@@ -21,6 +21,7 @@ class Morfologia:
     lema: str = ""
     strong: str = ""
     transliteracao: str = ""
+    pronuncia: str = ""
     descricao: str = ""
 
 

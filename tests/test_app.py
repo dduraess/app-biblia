@@ -32,7 +32,13 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("<strong>Lema</strong>", html)
         self.assertIn("<strong>Código morfológico</strong>", html)
         self.assertIn("<strong>Strong</strong>", html)
+        self.assertIn("<strong>Transliteração</strong>", html)
+        self.assertIn("<strong>Pronúncia</strong>", html)
+        self.assertIn("archḗ", html)
+        self.assertIn("ar-khay&#39;", html)
         self.assertIn("<strong>Descrição</strong>", html)
+        self.assertIn("rêʼshîyth", html)
+        self.assertIn("ray-sheeth&#39;", html)
         self.assertNotIn("Morfologia hebraica", html)
         self.assertNotIn("Morfologia grega · LXX", html)
 
@@ -147,6 +153,8 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn('class="translation-card gnt-card"', html)
         self.assertIn('data-concordance="lxx" data-strong="G25"', html)
         self.assertNotIn("Morfologia grega · GNT", html)
+        self.assertIn('href="/versiculo/43/3/15"', html)
+        self.assertIn('href="/versiculo/43/3/17"', html)
 
     def test_greek_concordances_group_verses_and_count_repeated_words(self):
         lxx_html = self.client.get("/versiculo/1/1/1").get_data(as_text=True)

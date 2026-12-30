@@ -7,6 +7,8 @@
     <span><strong>Lema</strong><span lang="{{ lang }}"{% if rtl %} dir="rtl"{% endif %}>{{ word.morphology.lema or word.lemma or '—' }}</span></span>
     <span><strong>Código morfológico</strong><span>{{ word.morphology.codigo or '—' }}</span></span>
     <span><strong>Strong</strong><span>{{ word.morphology.strong or '—' }}</span></span>
+    <span><strong>Transliteração</strong><span>{{ word.morphology.transliteracao or '—' }}</span></span>
+    <span><strong>Pronúncia</strong><span>{{ word.morphology.pronuncia or '—' }}</span></span>
     <span class="word-tooltip-description"><strong>Descrição</strong><span>{{ word.morphology.descricao or '—' }}</span></span>
   </span>
 </span>
@@ -15,6 +17,16 @@
 <section class="page-head section-wrap">
   <div class="breadcrumbs"><a href="{{ url_for('home') }}">Bíblia</a><span>/</span><a href="{{ url_for('show_book', book_id=verse.livro.id) }}">{{ verse.livro.nome }}</a><span>/</span><a href="{{ url_for('show_chapter', book_id=verse.livro.id, chapter=verse.capitulo) }}">{{ verse.capitulo }}</a><span>/</span>{{ verse.numero }}</div>
   <p class="eyebrow">ESTUDO DO VERSÍCULO</p><h1>{{ verse.livro.nome }} <i>{{ verse.capitulo }}:{{ verse.numero }}</i></h1>
+  <nav class="verse-nav" aria-label="Navegação entre versículos">
+    {% if previous_verse %}
+    <a href="{{ url_for('show_verse', book_id=previous_verse.book_id, chapter=previous_verse.chapter, verse=previous_verse.verse) }}" aria-label="Versículo anterior">← Anterior</a>
+    {% else %}
+    <span></span>
+    {% endif %}
+    {% if next_verse %}
+    <a href="{{ url_for('show_verse', book_id=next_verse.book_id, chapter=next_verse.chapter, verse=next_verse.verse) }}" aria-label="Próximo versículo">Próximo →</a>
+    {% endif %}
+  </nav>
 </section>
 <section class="verse-study section-wrap">
   <article class="translation-card ara-card"><div class="translation-label"><span class="lang-dot ara-dot"></span> ARA <span class="lang-name">ALMEIDA REVISTA E ATUALIZADA</span></div><p>{{ verse.texto }}</p></article>
