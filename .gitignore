@@ -27,3 +27,4 @@ htmlcov/
 .prompt-history/
 .DS_Store
 .DS_Store/
+db/.~lock.alinha_ara.tsv#
