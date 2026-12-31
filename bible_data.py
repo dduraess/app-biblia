@@ -11,7 +11,7 @@ from functools import lru_cache
 from itertools import permutations
 from pathlib import Path
 
-from models import Capitulo, Expressao, Livro, Morfologia, Versiculo
+from models import Capitulo, Livro, Morfologia, Versiculo
 
 
 DB_DIR = Path(__file__).resolve().parent / "db"
@@ -1156,38 +1156,3 @@ def search_reference(query):
     if not found:
         return None
     return verse_detail(found, int(chapter), int(verse))
-
-
-def search_expression(query, limit=25):
-    expression = Expressao(tuple(query.split()))
-    target = tuple(_normalize(word) for word in expression.palavras)
-    if any(not word for word in target):
-        return []
-    with connect("OSHB.db") as db:
-        rows = db.execute(
-            """SELECT BookName, Chapter, Verse, WordIndex, Form, Lemma, Morphology
-               FROM Words ORDER BY BookName, Chapter, Verse, WordIndex"""
-        ).fetchall()
-    matches = []
-    current_reference = None
-    current_words = []
-    for row in rows:
-        reference = (row[0], row[1], row[2])
-        if reference != current_reference:
-            current_reference, current_words = reference, []
-        current_words.append(row)
-        if len(current_words) > len(target):
-            current_words.pop(0)
-        if len(current_words) == len(target) and tuple(
-            _normalize(word[4] or "") for word in current_words
-        ) == target:
-            matches.append((row[0], row[1], row[2], tuple(current_words)))
-    name_to_book = {OSHB_BOOKS[index]: book for index, book in enumerate(books()[:39])}
-    matches.sort(key=lambda item: (name_to_book[item[0]].id, item[1], item[2]))
-    results = []
-    for source_name, chapter, verse, words in matches[:limit]:
-        detail = verse_detail(name_to_book[source_name], chapter, verse)
-        if detail:
-            detail["match"] = words
-            results.append(detail)
-    return results

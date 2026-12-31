@@ -22,7 +22,6 @@ Abra <http://127.0.0.1:5000>. As bases SQLite originais devem permanecer em `db/
 - Consulta da Septuaginta LXX, da morfologia Strong e da concordância cruzada LXX/GNT.
 - Ao consultar a concordância LXX, o quadro aninhado de Strong NT lista as ocorrências de `strong_grg` e o texto português recomposto da TSV, com totais por versículo, capítulo, livro e geral.
 - Complemento dos Strong da LXX pelo lema, pela forma validada no XML SBLGNT e pelo léxico grego TBESG.
-- Busca por expressões hebraicas contíguas com no mínimo duas palavras, comparando o versículo correspondente em LXX e ARA.
 
 As correspondências entre traduções são feitas no nível de capítulo e versículo, não como alinhamento lexical palavra a palavra. A aplicação lê o XML de palavras, lemas, códigos morfológicos e Strong da tabela `bible` em `db/sbl.db`, quando disponível; caso contrário, usa `db/gnt.db` apenas se os metadados identificarem o texto como SBLGNT. O Strong XML só é aproveitado se tiver cinco dígitos, corresponder a um `number` grego existente em `strongs.sqlite` e for único para a forma encontrada. Nenhuma base original é alterada.
 

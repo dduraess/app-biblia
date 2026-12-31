@@ -277,7 +277,6 @@
         chapterTotal.className = "concordance-subtotal";
         const chapterLabel = document.createElement("td");
         chapterLabel.colSpan = 4;
-        chapterLabel.textContent = `Subtotal do capítulo ${chapter.chapter}`;
         const chapterCount = document.createElement("td");
         chapterCount.className = "concordance-count";
         chapterCount.textContent = chapter.occurrences.toLocaleString("pt-BR");
@@ -289,7 +288,6 @@
       bookTotal.className = "concordance-book-total";
       const bookLabel = document.createElement("td");
       bookLabel.colSpan = 4;
-      bookLabel.textContent = `Subtotal do livro ${book.book}`;
       const bookCount = document.createElement("td");
       bookCount.className = "concordance-count";
       bookCount.textContent = book.occurrences.toLocaleString("pt-BR");
@@ -298,18 +296,6 @@
       table.append(body);
     }
 
-    const footer = document.createElement("tfoot");
-    const total = document.createElement("tr");
-    total.className = "concordance-total";
-    const totalLabel = document.createElement("td");
-    totalLabel.colSpan = 4;
-    totalLabel.textContent = "Total geral";
-    const totalCount = document.createElement("td");
-    totalCount.className = "concordance-count";
-    totalCount.textContent = data.total_occurrences.toLocaleString("pt-BR");
-    total.append(totalLabel, totalCount);
-    footer.append(total);
-    table.append(footer);
     results.append(table);
 
     if (unlinkedVerseCount) {

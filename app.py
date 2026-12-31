@@ -10,7 +10,6 @@ from bible_data import (
     gnt_strong_concordance,
     hebrew_strong_concordance,
     search_ara,
-    search_expression,
     search_reference,
     verse_detail,
 )
@@ -95,19 +94,6 @@ def search():
         "search.html", query=query, reference=reference,
         reference_error=reference_error, results=results,
     )
-
-
-@app.get("/expressao")
-def expression_search():
-    query = request.args.get("q", "").strip()
-    error = None
-    results = []
-    if query:
-        if len(query.split()) < 2:
-            error = "Digite ao menos duas palavras hebraicas para buscar uma expressão."
-        else:
-            results = search_expression(query)
-    return render_template("expression.html", query=query, results=results, error=error)
 
 
 @app.errorhandler(404)

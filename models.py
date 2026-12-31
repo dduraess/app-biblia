@@ -32,12 +32,3 @@ class Versiculo:
     numero: int
     texto: str
     palavras: tuple[dict, ...] = ()
-
-
-@dataclass(frozen=True)
-class Expressao:
-    palavras: tuple[str, ...]
-
-    def __post_init__(self):
-        if len(self.palavras) < 2:
-            raise ValueError("Uma expressão precisa conter pelo menos duas palavras.")

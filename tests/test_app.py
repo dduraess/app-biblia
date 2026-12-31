@@ -5,8 +5,7 @@ from unittest.mock import patch
 
 import bible_data
 from app import app
-from bible_data import _gnt_words, _greek_strong_number, _lxx_words, search_expression
-from models import Expressao
+from bible_data import _gnt_words, _greek_strong_number, _lxx_words
 
 
 class BibleAppTests(unittest.TestCase):
@@ -121,14 +120,11 @@ class BibleAppTests(unittest.TestCase):
         missing = self.client.get("/buscar", query_string={"q": "João 3:999"})
         self.assertIn("Referência não encontrada", missing.get_data(as_text=True))
 
-    def test_expression_requires_two_words_and_matches_without_vowels(self):
-        with self.assertRaises(ValueError):
-            Expressao(("בראשית",))
-        results = search_expression("בְּרֵאשִׁית בָּרָא")
-        self.assertEqual(
-            (results[0]["verse"].livro.nome, results[0]["verse"].capitulo, results[0]["verse"].numero),
-            ("Gênesis", 1, 1),
-        )
+    def test_hebrew_expression_search_is_removed_from_navigation_and_routes(self):
+        home_html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn("Buscar expressão hebraica", home_html)
+        self.assertNotIn(">Expressões</a>", home_html)
+        self.assertEqual(self.client.get("/expressao").status_code, 404)
 
     def test_lxx_lemma_resolves_greek_strong_number_and_description(self):
         response = self.client.get("/versiculo/1/1/1")
