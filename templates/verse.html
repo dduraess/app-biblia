@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ verse.livro.nome }} {{ verse.capitulo }}:{{ verse.numero }}{% endblock %}
 {% macro word_token(word, lang, rtl=false, tooltip_id='', concordance='') -%}
-<span class="word-token" tabindex="0" lang="{{ lang }}" aria-describedby="{{ tooltip_id }}"{% if rtl %} dir="rtl"{% endif %}{% if concordance %} role="button" data-concordance="{{ concordance }}" data-strong="{{ word.morphology.strong }}" aria-controls="greek-concordance" aria-label="Abrir concordância grega para {{ word.form }}"{% endif %}>
+<span class="word-token" tabindex="0" lang="{{ lang }}" aria-describedby="{{ tooltip_id }}"{% if rtl %} dir="rtl"{% endif %}{% if concordance %} role="button" data-concordance="{{ concordance }}" data-strong="{{ word.morphology.strong }}" aria-controls="strong-concordance" aria-label="Abrir concordância {{ 'hebraica Strong' if concordance == 'hebrew' else 'grega' }} para {{ word.form }}"{% endif %}>
   <span class="word-form">{{ word.form }}</span>
   <span class="word-tooltip" id="{{ tooltip_id }}" role="tooltip">
     <span><strong>Lema</strong><span lang="{{ lang }}"{% if rtl %} dir="rtl"{% endif %}>{{ word.morphology.lema or word.lemma or '—' }}</span></span>
@@ -29,21 +29,43 @@
   </nav>
 </section>
 <section class="verse-study section-wrap">
-  <article class="translation-card ara-card"><div class="translation-label"><span class="lang-dot ara-dot"></span> ARA <span class="lang-name">ALMEIDA REVISTA E ATUALIZADA</span></div><p>{{ verse.texto }}</p></article>
-  {% if hebrew or lxx or gnt %}
+  {% if alignment_note %}<p class="source-note">{{ alignment_note }}</p>{% endif %}
+  {% if alignment or gnt_alignment %}
+  <div class="alignment-table-scroll">
+    {% if gnt_alignment %}<div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div>{% endif %}
+    <table class="alignment-table" aria-label="{{ 'Alinhamento ARA e hebraico' if alignment else 'Alinhamento português e grego do GNT' }}">
+      <tbody>
+        <tr>
+          {% for group in alignment or gnt_alignment %}
+          <td>
+            <span class="sr-only">ARA </span><span class="alignment-port" lang="pt">{{ group.port|join(' ') }}</span>
+            {% if alignment %}
+            <span class="sr-only">Hebraico </span><span class="alignment-hebrew" dir="rtl" lang="he">{{ word_token(group.hebrew, 'he', true, 'aligned-hebrew-word-' ~ loop.index, 'hebrew') }}</span>
+            {% else %}
+            <span class="sr-only">Grego Novo Testamento </span><span class="alignment-greek" lang="el">{{ word_token(group.greek, 'el', false, 'aligned-gnt-word-' ~ loop.index, 'lxx') }}</span>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  {% elif hebrew or gnt %}
   <div class="parallel-grid">
-    {% if hebrew %}<article class="translation-card"><div class="translation-label"><span class="lang-dot hebrew-dot"></span> HEBRAICO <span class="lang-name">OSHB</span></div><p class="original-text" dir="rtl" lang="he">{% for word in hebrew %}{{ word_token(word, 'he', true, 'hebrew-word-' ~ loop.index) }}{% endfor %}</p></article>{% endif %}
-    {% if lxx %}<article class="translation-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index, 'gnt') }}{% endfor %}</p></article>{% endif %}
+    {% if hebrew %}<article class="translation-card"><div class="translation-label"><span class="lang-dot hebrew-dot"></span> HEBRAICO <span class="lang-name">OSHB</span></div><p class="original-text" dir="rtl" lang="he">{% for word in hebrew %}{{ word_token(word, 'he', true, 'hebrew-word-' ~ loop.index, 'hebrew') }}{% endfor %}</p></article>{% endif %}
     {% if gnt %}<article class="translation-card gnt-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index, 'lxx') }}{% endfor %}</p></article>{% endif %}
   </div>
   {% endif %}
-  <section class="translation-card concordance-section" id="greek-concordance" hidden role="region" aria-labelledby="greek-concordance-title">
+  {% if lxx %}
+  <article class="translation-card lxx-unaligned-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index, 'gnt') }}{% endfor %}</p></article>
+  {% endif %}
+  <section class="translation-card concordance-section" id="strong-concordance" hidden role="region" aria-labelledby="strong-concordance-title">
     <div class="section-heading">
-      <h2 class="concordance-title" id="greek-concordance-title"></h2>
-      <span class="concordance-strong" id="greek-concordance-strong"></span>
+      <h2 class="concordance-title" id="strong-concordance-title"></h2>
+      <span class="concordance-strong" id="strong-concordance-strong"></span>
     </div>
-    <div class="concordance-status" id="greek-concordance-status" role="status" aria-live="polite"></div>
-    <div class="table-scroll" id="greek-concordance-results"></div>
+    <div class="concordance-status" id="strong-concordance-status" role="status" aria-live="polite"></div>
+    <div class="table-scroll" id="strong-concordance-results"></div>
   </section>
   {% if gnt_note %}<p class="source-note">Texto grego do Novo Testamento indisponível: {{ gnt_note }}.</p>{% endif %}
 </section>

@@ -24,6 +24,79 @@ class BibleAppTests(unittest.TestCase):
         self.assertIn("H7225", verse_html)
         self.assertNotIn("Morfologia hebraica", verse_html)
 
+    def test_old_testament_verse_uses_tsv_hebrew_groups_and_separate_lxx(self):
+        detail = bible_data.verse_detail(bible_data.get_book(1), 1, 1)
+        self.assertEqual(detail["alignment"][0]["port"], ("No", "princípio,"))
+        self.assertEqual(detail["alignment"][0]["hebrew"]["form"], "רֵאשִׁית")
+        self.assertEqual(detail["gnt_alignment"], [])
+        self.assertEqual(
+            detail["alignment"][0]["hebrew"]["morphology"].strong, "H7225"
+        )
+        self.assertEqual(len(detail["lxx"]), 10)
+
+        html = self.client.get("/versiculo/1/1/1").get_data(as_text=True)
+        alignment_table = html.index('class="alignment-table"')
+        greek_card = html.index("SEPTUAGINTA · LXX")
+        lxx_card = html.index('class="translation-card lxx-unaligned-card"')
+        self.assertLess(alignment_table, greek_card)
+        self.assertGreater(lxx_card, alignment_table)
+        self.assertNotIn('class="translation-card ara-card"', html)
+        self.assertIn('aria-label="Alinhamento ARA e hebraico"', html)
+        self.assertNotIn("ALMEIDA REVISTA E ATUALIZADA", html)
+        self.assertIn("No princípio,", html)
+        self.assertIn('class="translation-card lxx-unaligned-card"', html)
+        self.assertIn('id="lxx-word-1" role="tooltip"', html)
+        self.assertIn('data-concordance="gnt" data-strong="G1722"', html)
+
+    def test_old_testament_without_tsv_alignment_keeps_oshb_fallback(self):
+        detail = bible_data.verse_detail(bible_data.get_book(4), 16, 1)
+        self.assertEqual(detail["alignment"], [])
+        self.assertTrue(detail["hebrew"])
+        self.assertIn("indisponível", detail["alignment_note"])
+        html = self.client.get("/versiculo/4/16/1").get_data(as_text=True)
+        self.assertIn('data-concordance="hebrew"', html)
+
+    def test_hebrew_strong_concordance_returns_tsv_verse_and_aggregate_counts(self):
+        response = self.client.get("/api/concordancia/hebrew/H853")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        genesis = next(book for book in data["books"] if book["book"] == "Gênesis")
+        chapter = next(item for item in genesis["chapters"] if item["chapter"] == 1)
+        verse = next(item for item in chapter["verses"] if item["verse"] == 1)
+        self.assertEqual(verse["occurrences"], 2)
+        self.assertEqual(
+            verse["port_text"], "No princípio, criou Deus os céus e a terra."
+        )
+        self.assertEqual(
+            chapter["occurrences"],
+            sum(item["occurrences"] for item in chapter["verses"]),
+        )
+        self.assertEqual(
+            genesis["occurrences"],
+            sum(item["occurrences"] for item in genesis["chapters"]),
+        )
+        self.assertEqual(
+            data["total_occurrences"],
+            sum(book["occurrences"] for book in data["books"]),
+        )
+        self.assertEqual(
+            data["verse_count"],
+            sum(
+                len(chapter["verses"])
+                for book in data["books"]
+                for chapter in book["chapters"]
+            ),
+        )
+        self.assertEqual(
+            self.client.get("/api/concordancia/hebrew/G853").status_code, 404
+        )
+
+        html = self.client.get("/versiculo/1/1/1").get_data(as_text=True)
+        self.assertIn(
+            'data-concordance="hebrew" data-strong="H853"', html
+        )
+        self.assertIn('aria-controls="strong-concordance"', html)
+
     def test_verse_morphology_is_available_as_word_tooltips(self):
         response = self.client.get("/versiculo/1/1/1")
         html = response.get_data(as_text=True)
@@ -143,16 +216,35 @@ class BibleAppTests(unittest.TestCase):
         self.assertEqual(fallback["morphology"].lema, "λέγω")
         self.assertIn("primary verb", fallback["morphology"].descricao)
 
-    def test_gnt_words_morphology_and_strong_numbers_are_rendered(self):
+    def test_gnt_tsv_alignment_groups_portuguese_and_greek_by_strong(self):
+        detail = bible_data.verse_detail(bible_data.get_book(43), 3, 16)
+        love = next(
+            group for group in detail["gnt_alignment"]
+            if group["greek"]["form"] == "ἀγαπάω"
+        )
+        world = next(
+            group for group in detail["gnt_alignment"]
+            if group["greek"]["form"] == "κόσμος"
+        )
+        only_begotten = next(
+            group for group in detail["gnt_alignment"]
+            if group["greek"]["form"] == "μονογενής"
+        )
+        self.assertEqual(love["port"], ("amou",))
+        self.assertEqual(love["greek"]["morphology"].strong, "G25")
+        self.assertEqual(world["port"], ("ao", "mundo"))
+        self.assertEqual(only_begotten["port"], ("unigênito,",))
+
         response = self.client.get("/versiculo/43/3/16")
         html = response.get_data(as_text=True)
-        self.assertIn("ἠγάπησεν", html)
-        self.assertIn("V- 3AAI-S--", html)
+        self.assertIn("ἀγαπάω", html)
+        self.assertIn("amou", html)
+        self.assertIn("unigênito,", html)
         self.assertIn("G25", html)
-        self.assertIn('id="gnt-word-1" role="tooltip"', html)
-        self.assertIn('class="translation-card gnt-card"', html)
+        self.assertIn('id="aligned-gnt-word-3" role="tooltip"', html)
+        self.assertIn("NOVO TESTAMENTO · GNT", html)
         self.assertIn('data-concordance="lxx" data-strong="G25"', html)
-        self.assertNotIn("Morfologia grega · GNT", html)
+        self.assertNotIn('class="translation-card gnt-card"', html)
         self.assertIn('href="/versiculo/43/3/15"', html)
         self.assertIn('href="/versiculo/43/3/17"', html)
 
@@ -204,6 +296,37 @@ class BibleAppTests(unittest.TestCase):
         self.assertEqual(
             lxx_data["total_occurrences"],
             sum(book["occurrences"] for book in lxx_data["books"]),
+        )
+
+    def test_nt_strong_tsv_concordance_returns_port_text_and_nested_totals(self):
+        response = self.client.get("/api/concordancia/nt-strong/G25")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        john = next(book for book in data["books"] if book["book"] == "João")
+        chapter = next(item for item in john["chapters"] if item["chapter"] == 3)
+        verse = next(item for item in chapter["verses"] if item["verse"] == 16)
+        self.assertEqual(verse["occurrences"], 1)
+        self.assertEqual(
+            verse["port_text"],
+            "Porque Deus amou ao mundo de tal maneira que deu o seu Filho "
+            "unigênito, para que todo o que nele crê não pereça, mas tenha a "
+            "vida eterna.",
+        )
+        self.assertTrue(all(40 <= book["book_id"] <= 66 for book in data["books"]))
+        self.assertEqual(
+            chapter["occurrences"],
+            sum(item["occurrences"] for item in chapter["verses"]),
+        )
+        self.assertEqual(
+            john["occurrences"],
+            sum(item["occurrences"] for item in john["chapters"]),
+        )
+        self.assertEqual(
+            data["total_occurrences"],
+            sum(book["occurrences"] for book in data["books"]),
+        )
+        self.assertEqual(
+            self.client.get("/api/concordancia/nt-strong/H25").status_code, 404
         )
 
 

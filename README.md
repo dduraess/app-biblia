@@ -17,7 +17,10 @@ Abra <http://127.0.0.1:5000>. As bases SQLite originais devem permanecer em `db/
 
 - Navegação por testamento, livro, capítulo e versículo, usando `ARA.sqlite`.
 - Busca por referência (`João 3:16`) e por texto em português.
-- Consulta do hebraico OSHB, da Septuaginta LXX, da morfologia Strong e da concordância cruzada LXX/GNT.
+- Estudo do Antigo Testamento alinhado por palavra hebraica a partir de `db/alinha_ara.tsv`, agrupando o português ARA com o hebraico; a LXX fica em um quadro separado. Versículos sem alinhamento na TSV mantêm o hebraico OSHB.
+- Estudo do Novo Testamento alinhado por palavra grega usando `grego` e `strong_grg` da TSV, agrupado com o português `port` mais `punct`.
+- Consulta da Septuaginta LXX, da morfologia Strong e da concordância cruzada LXX/GNT.
+- Ao consultar a concordância LXX, o quadro aninhado de Strong NT lista as ocorrências de `strong_grg` e o texto português recomposto da TSV, com totais por versículo, capítulo, livro e geral.
 - Complemento dos Strong da LXX pelo lema, pela forma validada no XML SBLGNT e pelo léxico grego TBESG.
 - Busca por expressões hebraicas contíguas com no mínimo duas palavras, comparando o versículo correspondente em LXX e ARA.
 

@@ -7,6 +7,8 @@ from bible_data import (
     chapters,
     greek_concordance,
     get_book,
+    gnt_strong_concordance,
+    hebrew_strong_concordance,
     search_ara,
     search_expression,
     search_reference,
@@ -66,6 +68,14 @@ def show_verse(book_id, chapter, verse):
 
 @app.get("/api/concordancia/<corpus>/<strong>")
 def show_greek_concordance(corpus, strong):
+    if corpus == "hebrew":
+        if not re.fullmatch(r"H\d+", strong):
+            abort(404)
+        return jsonify(hebrew_strong_concordance(strong))
+    if corpus == "nt-strong":
+        if not re.fullmatch(r"G\d+", strong):
+            abort(404)
+        return jsonify(gnt_strong_concordance(strong))
     if corpus not in {"lxx", "gnt"} or not re.fullmatch(r"G\d+", strong):
         abort(404)
     return jsonify(greek_concordance(corpus, strong))

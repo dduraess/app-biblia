@@ -2,13 +2,14 @@
   const tokens = [...document.querySelectorAll(".word-token")];
   const openTokens = new Set();
   const pendingClose = new WeakMap();
-  const concordancePanel = document.querySelector("#greek-concordance");
-  const concordanceTitle = document.querySelector("#greek-concordance-title");
-  const concordanceStrong = document.querySelector("#greek-concordance-strong");
-  const concordanceStatus = document.querySelector("#greek-concordance-status");
-  const concordanceResults = document.querySelector("#greek-concordance-results");
+  const concordancePanel = document.querySelector("#strong-concordance");
+  const concordanceTitle = document.querySelector("#strong-concordance-title");
+  const concordanceStrong = document.querySelector("#strong-concordance-strong");
+  const concordanceStatus = document.querySelector("#strong-concordance-status");
+  const concordanceResults = document.querySelector("#strong-concordance-results");
   const concordanceTitles = {
     gnt: "CONCORDÂNCIA - GREGO GNT",
+    hebrew: "CONCORDÂNCIA - HEBRAICO STRONG",
     lxx: "CONCORDÂNCIA - GREGO LXX",
   };
   let activeRequest = 0;
@@ -96,7 +97,8 @@
     table.className = "concordance-table";
     const header = document.createElement("thead");
     const headerRow = document.createElement("tr");
-    for (const label of ["Livro", "Capítulo", "Versículo", "Texto grego", "Ocorrências"]) {
+    const textLabel = corpus === "hebrew" ? "Texto português" : "Texto grego";
+    for (const label of ["Livro", "Capítulo", "Versículo", textLabel, "Ocorrências"]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -127,7 +129,7 @@
             link.href =
               `/versiculo/${book.book_id}/${chapter.chapter}/${verse.study_verse}`;
             link.textContent = verse.verse;
-            link.title = `ARA: ${verse.ara_text}`;
+            link.title = `ARA: ${verse.ara_text || verse.port_text || ""}`;
             link.setAttribute(
               "aria-label",
               `Abrir estudo de ${book.book} ${chapter.chapter}:${verse.verse}`,
@@ -145,9 +147,14 @@
           }
           row.append(verseCell);
           const textCell = document.createElement("td");
-          textCell.className = "concordance-greek";
-          textCell.lang = "el";
-          appendVerseText(textCell, verse.segments);
+          if (corpus === "hebrew") {
+            textCell.lang = "pt";
+            textCell.textContent = verse.port_text;
+          } else {
+            textCell.className = "concordance-greek";
+            textCell.lang = "el";
+            appendVerseText(textCell, verse.segments);
+          }
           row.append(textCell);
           const countCell = document.createElement("td");
           countCell.className = "concordance-count";
@@ -186,8 +193,167 @@
       footnote.className = "concordance-footnote";
       footnote.textContent = corpus === "lxx"
         ? "A numeração destes versículos na Septuaginta não corresponde à numeração da Bíblia ARA; por isso, os números marcados aparecem sem link para evitar abrir uma referência incorreta."
-        : "Esta referência grega não possui correspondência na Bíblia ARA; por isso, o número marcado aparece sem link.";
+        : corpus === "hebrew"
+          ? "Este versículo do alinhamento hebraico não possui correspondência na Bíblia ARA; por isso, o número marcado aparece sem link."
+          : "Esta referência grega não possui correspondência na Bíblia ARA; por isso, o número marcado aparece sem link.";
       concordanceResults.append(footnote);
+    }
+  }
+
+  function renderNtStrongConcordance(data, section) {
+    const status = section.querySelector(".concordance-status");
+    const results = section.querySelector(".table-scroll");
+    if (!data.verse_count) {
+      status.textContent = `Nenhuma ocorrência de ${data.strong} encontrada no GNT.`;
+      return;
+    }
+
+    status.textContent =
+      `${data.total_occurrences.toLocaleString("pt-BR")} ocorrências em ` +
+      `${data.verse_count.toLocaleString("pt-BR")} versículos.`;
+
+    const table = document.createElement("table");
+    table.className = "concordance-table";
+    const header = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (const label of ["Livro", "Capítulo", "Versículo", "Texto português", "Ocorrências"]) {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = label;
+      headerRow.append(cell);
+    }
+    header.append(headerRow);
+    table.append(header);
+
+    let unlinkedVerseCount = 0;
+    for (const book of data.books) {
+      const body = document.createElement("tbody");
+      for (const chapter of book.chapters) {
+        for (const verse of chapter.verses) {
+          const row = document.createElement("tr");
+          row.className = "concordance-verse";
+          for (const value of [book.book, chapter.chapter]) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+          }
+
+          const verseCell = document.createElement("td");
+          if (
+            Number.isInteger(verse.study_verse) &&
+            Number.isInteger(book.book_id) &&
+            Number.isInteger(chapter.chapter)
+          ) {
+            const link = document.createElement("a");
+            link.className = "concordance-reference";
+            link.href =
+              `/versiculo/${book.book_id}/${chapter.chapter}/${verse.study_verse}`;
+            link.textContent = verse.verse;
+            link.title = `ARA: ${verse.port_text}`;
+            link.setAttribute(
+              "aria-label",
+              `Abrir estudo de ${book.book} ${chapter.chapter}:${verse.verse}`,
+            );
+            verseCell.append(link);
+          } else {
+            verseCell.textContent = verse.verse;
+            unlinkedVerseCount += 1;
+          }
+          row.append(verseCell);
+
+          const textCell = document.createElement("td");
+          textCell.lang = "pt";
+          textCell.textContent = verse.port_text;
+          row.append(textCell);
+
+          const countCell = document.createElement("td");
+          countCell.className = "concordance-count";
+          countCell.textContent = verse.occurrences.toLocaleString("pt-BR");
+          row.append(countCell);
+          body.append(row);
+        }
+
+        const chapterTotal = document.createElement("tr");
+        chapterTotal.className = "concordance-subtotal";
+        const chapterLabel = document.createElement("td");
+        chapterLabel.colSpan = 4;
+        chapterLabel.textContent = `Subtotal do capítulo ${chapter.chapter}`;
+        const chapterCount = document.createElement("td");
+        chapterCount.className = "concordance-count";
+        chapterCount.textContent = chapter.occurrences.toLocaleString("pt-BR");
+        chapterTotal.append(chapterLabel, chapterCount);
+        body.append(chapterTotal);
+      }
+
+      const bookTotal = document.createElement("tr");
+      bookTotal.className = "concordance-book-total";
+      const bookLabel = document.createElement("td");
+      bookLabel.colSpan = 4;
+      bookLabel.textContent = `Subtotal do livro ${book.book}`;
+      const bookCount = document.createElement("td");
+      bookCount.className = "concordance-count";
+      bookCount.textContent = book.occurrences.toLocaleString("pt-BR");
+      bookTotal.append(bookLabel, bookCount);
+      body.append(bookTotal);
+      table.append(body);
+    }
+
+    const footer = document.createElement("tfoot");
+    const total = document.createElement("tr");
+    total.className = "concordance-total";
+    const totalLabel = document.createElement("td");
+    totalLabel.colSpan = 4;
+    totalLabel.textContent = "Total geral";
+    const totalCount = document.createElement("td");
+    totalCount.className = "concordance-count";
+    totalCount.textContent = data.total_occurrences.toLocaleString("pt-BR");
+    total.append(totalLabel, totalCount);
+    footer.append(total);
+    table.append(footer);
+    results.append(table);
+
+    if (unlinkedVerseCount) {
+      const footnote = document.createElement("p");
+      footnote.className = "concordance-footnote";
+      footnote.textContent =
+        "Algumas referências não possuem correspondência na Bíblia ARA e aparecem sem link.";
+      results.append(footnote);
+    }
+  }
+
+  async function loadNtStrongConcordance(strong, requestId) {
+    const section = document.createElement("section");
+    section.className = "nt-strong-concordance";
+    const title = document.createElement("h3");
+    title.className = "concordance-title";
+    title.textContent = "CONCORDÂNCIA - GREGO STRONG NT";
+    const status = document.createElement("div");
+    status.className = "concordance-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    status.textContent = `Buscando ocorrências de ${strong} no GNT…`;
+    const results = document.createElement("div");
+    results.className = "table-scroll";
+    section.append(title, status, results);
+    concordanceResults.append(section);
+
+    try {
+      const response = await fetch(
+        `/api/concordancia/nt-strong/${encodeURIComponent(strong)}`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (!response.ok) {
+        throw new Error(`Resposta HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (requestId === activeRequest) {
+        renderNtStrongConcordance(data, section);
+      }
+    } catch (error) {
+      if (requestId === activeRequest) {
+        status.textContent =
+          `Não foi possível carregar a concordância GNT Strong: ${error.message}`;
+      }
     }
   }
 
@@ -223,7 +389,12 @@
         throw new Error(`Resposta HTTP ${response.status}`);
       }
       const data = await response.json();
-      if (requestId === activeRequest) renderConcordance(data, corpus);
+      if (requestId === activeRequest) {
+        renderConcordance(data, corpus);
+        if (corpus === "lxx") {
+          void loadNtStrongConcordance(strong, requestId);
+        }
+      }
     } catch (error) {
       if (requestId === activeRequest) {
         concordanceStatus.textContent =

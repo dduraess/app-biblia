@@ -2,7 +2,7 @@
   {% set verse = reference.verse %}
   <span class="result-ref">{{ verse.livro.nome }} {{ verse.capitulo }}:{{ verse.numero }}</span>
   <p>{{ verse.texto }}</p>
-  {% if reference.hebrew %}<h3>Hebraico · OSHB</h3><p class="original-text" dir="rtl" lang="he">{% for word in reference.hebrew %}<span>{{ word.form }}</span>{% endfor %}</p>{% endif %}
+  {% if reference.hebrew %}<h3>Hebraico · {{ 'TSV' if reference.alignment else 'OSHB' }}</h3><p class="original-text" dir="rtl" lang="he">{% for word in reference.hebrew %}<span>{{ word.form }}</span>{% endfor %}</p>{% endif %}
   {% if reference.lxx %}<h3>Grego · LXX</h3><p class="original-text" lang="el">{% for word in reference.lxx %}<span>{{ word.form }}</span>{% endfor %}</p>{% endif %}
   {% if reference.gnt %}<h3>Grego · GNT</h3><p class="original-text" lang="el">{% for word in reference.gnt %}<span>{{ word.form }}</span>{% endfor %}</p>{% endif %}
   {% if reference.gnt_note %}<p class="source-note">GNT: {{ reference.gnt_note }}.</p>{% endif %}
