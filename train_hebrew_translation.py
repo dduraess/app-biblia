@@ -1,4 +1,5 @@
 import argparse
+import copy
 import json
 import math
 from pathlib import Path
@@ -19,7 +20,6 @@ from translation_data import (
 HIDDEN_SIZE = 64
 BATCH_SIZE = 16
 LEARNING_RATE = 0.001
-MAX_DECODE_LENGTH = 1024
 REPLAY_CAPACITY = 512
 REPLAY_PER_INCREMENT = 24
 CHECKPOINT_VERSION = 2
@@ -188,47 +188,61 @@ def _export_onnx(model, vocabulary, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     model_path = output_dir / "hebrew_translation.onnx"
     vocabulary_path = output_dir / "hebrew_translation.json"
-    model.to("cpu").eval()
+    export_model = copy.deepcopy(model).to("cpu").eval()
     sample_source = torch.tensor([[BOS_ID, EOS_ID]], dtype=torch.long)
     sample_target = torch.tensor([[BOS_ID]], dtype=torch.long)
-    torch.onnx.export(
-        model,
-        (sample_source, sample_target),
-        model_path,
-        input_names=("source_tokens", "decoder_tokens"),
-        output_names=("logits", "attention"),
-        dynamic_axes={
-            "source_tokens": {0: "batch", 1: "source_length"},
-            "decoder_tokens": {0: "batch", 1: "target_length"},
-            "logits": {0: "batch", 1: "target_length"},
-            "attention": {
-                0: "batch",
-                1: "target_length",
-                2: "source_length",
+    with tempfile.NamedTemporaryFile(
+        dir=output_dir, suffix=".onnx", delete=False
+    ) as model_handle:
+        temporary_model_path = Path(model_handle.name)
+    with tempfile.NamedTemporaryFile(
+        dir=output_dir, suffix=".json", delete=False
+    ) as metadata_handle:
+        temporary_metadata_path = Path(metadata_handle.name)
+    try:
+        torch.onnx.export(
+            export_model,
+            (sample_source, sample_target),
+            str(temporary_model_path),
+            input_names=("source_tokens", "decoder_tokens"),
+            output_names=("logits", "attention"),
+            dynamic_axes={
+                "source_tokens": {0: "batch", 1: "source_length"},
+                "decoder_tokens": {0: "batch", 1: "target_length"},
+                "logits": {0: "batch", 1: "target_length"},
+                "attention": {
+                    0: "batch",
+                    1: "target_length",
+                    2: "source_length",
+                },
             },
-        },
-        opset_version=17,
-        dynamo=False,
-    )
-    metadata = {
-        "format": "onnx",
-        "architecture": "character-level attentive GRU",
-        "hidden_size": HIDDEN_SIZE,
-        "special_tokens": list(SPECIAL_TOKENS),
-        "vocabulary": vocabulary,
-        "input_names": ["source_tokens", "decoder_tokens"],
-        "output_names": ["logits", "attention"],
-        "decode": "autoregressive greedy; begin with <bos>, stop at <eos>",
-    }
-    vocabulary_path.write_text(
-        json.dumps(metadata, ensure_ascii=False, separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
+            opset_version=17,
+            dynamo=False,
+        )
+        metadata = {
+            "format": "onnx",
+            "architecture": "character-level attentive GRU",
+            "hidden_size": HIDDEN_SIZE,
+            "special_tokens": list(SPECIAL_TOKENS),
+            "vocabulary": vocabulary,
+            "input_names": ["source_tokens", "decoder_tokens"],
+            "output_names": ["logits", "attention"],
+            "decode": "autoregressive greedy; begin with <bos>, stop at <eos>",
+        }
+        temporary_metadata_path.write_text(
+            json.dumps(metadata, ensure_ascii=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        temporary_model_path.replace(model_path)
+        temporary_metadata_path.replace(vocabulary_path)
+    finally:
+        temporary_model_path.unlink(missing_ok=True)
+        temporary_metadata_path.unlink(missing_ok=True)
 
 
 def inspect_data(corpus):
     examples, unmatched = corpus.seed_examples()
-    print(f"Verso inicial: {len(examples)} pares; {unmatched} sem correspondência hebraica.")
+    print(f"Verso inicial: {len(examples)} pares; {unmatched} pares sem correspondência hebraica.")
     total_examples = 0
     total_unmatched = 0
     chapter_count = 0
@@ -240,7 +254,7 @@ def inspect_data(corpus):
             chapter_count += 1
     print(
         f"Corpus completo: {chapter_count} capítulos, {total_examples} pares "
-        f"e {total_unmatched} versículos sem correspondência hebraica."
+        f"e {total_unmatched} pares tradução–versículo sem correspondência hebraica."
     )
 
 
@@ -269,7 +283,7 @@ def train(phase, output_dir, max_increments=None):
         if checkpoint_path.exists():
             checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
             checkpoint_version = checkpoint.get("checkpoint_version")
-            if checkpoint_version not in (1, CHECKPOINT_VERSION):
+            if checkpoint_version != CHECKPOINT_VERSION:
                 raise ValueError(
                     "O formato do checkpoint mudou; remova training_checkpoint.pt para reiniciar."
                 )
@@ -335,7 +349,7 @@ def train(phase, output_dir, max_increments=None):
                 generator,
             )
             replay_seen = _update_replay(
-                replay_memory, [example], replay_seen, generator
+                replay_memory, [reverse_example], replay_seen, generator
             )
             progress["reverse_seed_translation"] = translation_index
             _save_checkpoint(
@@ -421,6 +435,9 @@ def train(phase, output_dir, max_increments=None):
                     character_ids,
                     device,
                     generator,
+                )
+                replay_seen = _update_replay(
+                    replay_memory, reverse_examples, replay_seen, generator
                 )
                 progress["reverse_last_chapter"] = [book_id, chapter]
                 _save_checkpoint(

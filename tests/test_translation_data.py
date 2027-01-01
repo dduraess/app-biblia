@@ -102,6 +102,39 @@ class VerseCorpusTests(unittest.TestCase):
         self.assertEqual(seen, len(examples))
         self.assertTrue(all(example in examples for example in memory))
 
+    def test_chapter_examples_materializes_verse_iterables_once(self):
+        with VerseCorpus(self.database_dir) as corpus:
+            expected = corpus.chapter_examples(1, 1, verses={1, 2})
+            from_generator = corpus.chapter_examples(
+                1, 1, verses=(verse for verse in [2, 1, 2])
+            )
+            single = corpus.chapter_examples(1, 1, verses=iter([1]))
+            only_first = corpus.chapter_examples(1, 1, verses=[1])
+            self.assertEqual(corpus.chapter_examples(1, 1, verses=[]), ([], 0))
+            self.assertEqual(
+                corpus.chapter_examples(1, 1, verses=(v for v in [])), ([], 0)
+            )
+
+        self.assertEqual(from_generator, expected)
+        self.assertEqual(single, only_first)
+        self.assertEqual(len(single[0]), 3)
+        self.assertTrue(all(example.verse == 1 for example in single[0]))
+
+    def test_database_directory_with_uri_special_characters_is_supported(self):
+        with tempfile.TemporaryDirectory() as root:
+            special_dir = Path(root) / "pasta #1?x=2%50"
+            special_dir.mkdir()
+            for filename in ("ARA.sqlite", "ACF.sqlite", "ARC.sqlite", "OSHB.db"):
+                (special_dir / filename).write_bytes(
+                    (self.database_dir / filename).read_bytes()
+                )
+            with VerseCorpus(special_dir) as corpus:
+                examples, unmatched = corpus.seed_examples()
+
+            self.assertEqual(unmatched, 0)
+            self.assertEqual(len(examples), 3)
+            self.assertFalse((Path(root) / "pasta").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,6 @@ import re
 import unicodedata
 
 import numpy as np
-import onnxruntime as ort
 
 
 ARTIFACT_DIR = Path(__file__).resolve().parent / "artifacts" / "hebrew_translation"
@@ -24,22 +23,47 @@ PORTUGUESE_FUNCTION_WORDS = frozenset(
 
 @lru_cache(maxsize=1)
 def _load_runtime():
+    try:
+        import onnxruntime as ort
+    except ImportError as error:
+        raise RuntimeError(
+            "Instale as dependências de inferência com `pip install -r requirements-ml.txt`."
+        ) from error
     if not MODEL_PATH.is_file() or not METADATA_PATH.is_file():
         raise FileNotFoundError(
             "Modelo de alinhamento não encontrado em artifacts/hebrew_translation."
         )
     metadata = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
+    special_tokens = metadata.get("special_tokens", [])
+    vocabulary = metadata.get("vocabulary", [])
+    if (
+        not vocabulary
+        or vocabulary[: len(special_tokens)] != special_tokens
+        or len(set(vocabulary)) != len(vocabulary)
+    ):
+        raise RuntimeError("Metadados do modelo inválidos: vocabulário inconsistente.")
     session = ort.InferenceSession(
         str(MODEL_PATH),
         providers=["CPUExecutionProvider"],
     )
+    logits_output = next(
+        (item for item in session.get_outputs() if item.name == "logits"),
+        None,
+    )
+    if logits_output is not None and logits_output.shape:
+        last_dim = logits_output.shape[-1]
+        if isinstance(last_dim, int) and last_dim != len(vocabulary):
+            raise RuntimeError(
+                "O modelo ONNX e o vocabulário dos metadados não correspondem."
+            )
     return metadata, session
 
 
 def group_portuguese_words(source_text):
+    cleaned_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", " ", source_text)
     tokens = [
         (match.group(), match.start(), match.end())
-        for match in re.finditer(r"\S+", source_text)
+        for match in re.finditer(r"\S+", cleaned_text)
     ]
     groups = []
     pending = []
@@ -74,7 +98,17 @@ def align_by_attention(source_text, hebrew_words, attention):
     target_text = " ".join(forms)
     if not source_groups or not forms:
         return []
-    if len(attention) < len(target_text) or len(attention[0]) < len(source_text) + 2:
+    try:
+        attention = np.asarray(attention)
+    except ValueError as error:
+        raise ValueError(
+            "A matriz de atenção não corresponde ao texto tokenizado."
+        ) from error
+    if (
+        attention.ndim != 2
+        or attention.shape[0] < len(target_text)
+        or attention.shape[1] < len(source_text) + 2
+    ):
         raise ValueError("A matriz de atenção não corresponde ao texto tokenizado.")
 
     source_spans = [group["span"] for group in source_groups]
@@ -214,6 +248,10 @@ def translate_hebrew_to_portuguese(source_text):
         )[0][0, -1].copy()
         logits[blocked_ids] = -np.inf
         next_token = int(np.argmax(logits))
+        if not 0 <= next_token < len(metadata["vocabulary"]):
+            raise RuntimeError(
+                "O modelo ONNX retornou um índice fora do vocabulário."
+            )
         if next_token == eos_id:
             break
         decoder_tokens.append(next_token)

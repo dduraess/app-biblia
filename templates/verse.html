@@ -38,10 +38,14 @@
         <tr>
           {% for group in alignment or gnt_alignment %}
           <td>
-            <span class="sr-only">ARA </span><span class="alignment-port" lang="pt">{{ group.port|join(' ') }}</span>
             {% if alignment %}
             <span class="sr-only">Hebraico </span><span class="alignment-hebrew" dir="rtl" lang="he">{{ word_token(group.hebrew, 'he', true, 'aligned-hebrew-word-' ~ loop.index, 'hebrew') }}</span>
+            <span class="sr-only">ARA </span><span class="alignment-port" lang="pt">{{ group.port|join(' ') }}</span>
+            {% if group.greek %}
+            <span class="sr-only">Grego Septuaginta </span><span class="alignment-greek" lang="el">{{ word_token(group.greek, 'el', false, 'aligned-lxx-word-' ~ loop.index, 'gnt') }}</span>
+            {% endif %}
             {% else %}
+            <span class="sr-only">ARA </span><span class="alignment-port" lang="pt">{{ group.port|join(' ') }}</span>
             <span class="sr-only">Grego Novo Testamento </span><span class="alignment-greek" lang="el">{{ word_token(group.greek, 'el', false, 'aligned-gnt-word-' ~ loop.index, 'lxx') }}</span>
             {% endif %}
           </td>
@@ -56,7 +60,7 @@
     {% if gnt %}<article class="translation-card gnt-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">NOVO TESTAMENTO · GNT</span></div><p class="original-text" lang="el">{% for word in gnt %}{{ word_token(word, 'el', false, 'gnt-word-' ~ loop.index, 'lxx') }}{% endfor %}</p></article>{% endif %}
   </div>
   {% endif %}
-  {% if lxx %}
+  {% if lxx and not lxx_fully_aligned %}
   <article class="translation-card lxx-unaligned-card"><div class="translation-label"><span class="lang-dot greek-dot"></span> GREGO <span class="lang-name">SEPTUAGINTA · LXX</span></div><p class="original-text" lang="el">{% for word in lxx %}{{ word_token(word, 'el', false, 'lxx-word-' ~ loop.index, 'gnt') }}{% endfor %}</p></article>
   {% endif %}
   <section class="translation-card concordance-section" id="strong-concordance" hidden role="region" aria-labelledby="strong-concordance-title">

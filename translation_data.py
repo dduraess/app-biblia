@@ -29,16 +29,20 @@ class VerseCorpus:
         self.database_dir = Path(database_dir or Path(__file__).resolve().parent / "db")
         self._stack = ExitStack()
         self._translations = {}
-        for translation, filename in TRANSLATION_DATABASES.items():
-            path = self.database_dir / filename
-            self._translations[translation] = self._connect(path)
-        self._hebrew = self._connect(self.database_dir / "OSHB.db")
+        try:
+            for translation, filename in TRANSLATION_DATABASES.items():
+                path = self.database_dir / filename
+                self._translations[translation] = self._connect(path)
+            self._hebrew = self._connect(self.database_dir / "OSHB.db")
+        except Exception:
+            self._stack.close()
+            raise
 
     def _connect(self, path):
         if not path.is_file():
             self._stack.close()
             raise FileNotFoundError(f"Base de dados não encontrada: {path}")
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         self._stack.callback(connection.close)
         return connection
 
@@ -69,6 +73,9 @@ class VerseCorpus:
 
     def chapter_examples(self, book_id, chapter, verses=None):
         self._validate_book_id(book_id)
+        selected_verses = None if verses is None else sorted(set(verses))
+        if selected_verses == []:
+            return [], 0
         hebrew_by_verse = {}
         for verse, form in self._hebrew.execute(
             """SELECT Verse, Form FROM Words
@@ -87,10 +94,10 @@ class VerseCorpus:
                 "WHERE book_id = ? AND chapter = ?"
             )
             parameters = [book_id, chapter]
-            if verses is not None:
-                placeholders = ",".join("?" for _ in verses)
+            if selected_verses is not None:
+                placeholders = ",".join("?" for _ in selected_verses)
                 query += f" AND verse IN ({placeholders})"
-                parameters.extend(sorted(verses))
+                parameters.extend(selected_verses)
             query += " ORDER BY verse"
             for verse, text in connection.execute(query, parameters):
                 forms = hebrew_by_verse.get(verse)

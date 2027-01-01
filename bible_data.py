@@ -6,7 +6,9 @@ import re
 import sqlite3
 import unicodedata
 import xml.etree.ElementTree as ET
+from bisect import bisect_left
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import permutations
 from pathlib import Path
@@ -35,20 +37,33 @@ OSHB_BOOKS = (
     "Amos", "Obadiah", "Jonah", "Micah", "Nahum", "Habakkuk", "Zephaniah",
     "Haggai", "Zechariah", "Malachi",
 )
+@dataclass(frozen=True)
+class LxxSource:
+    book_name: str
+    chapter_offset: int = 0
+
+
 LXX_BOOKS = {
-    "Genesis": ("Gen",), "Exodus": ("Exod",), "Leviticus": ("Lev",),
-    "Numbers": ("Num",), "Deuteronomy": ("Deut",), "Joshua": ("JoshA", "JoshB"),
-    "Judges": ("JudgA", "JudgB"), "Ruth": ("Ruth",), "I Samuel": ("1Sam/K",),
-    "II Samuel": ("2Sam/K",), "I Kings": ("1/3Kgs",), "II Kings": ("2/4Kgs",),
-    "I Chronicles": ("1Chr",), "II Chronicles": ("2Chr",), "Ezra": ("2Esdr",),
-    "Esther": ("Esth",), "Job": ("Job",), "Psalms": ("Ps",),
-    "Proverbs": ("Prov",), "Ecclesiastes": ("Qoh",),
-    "Song of Solomon": ("Cant",), "Isaiah": ("Isa",), "Jeremiah": ("Jer",),
-    "Lamentations": ("Lam",), "Ezekiel": ("Ezek",), "Daniel": ("Dan",),
-    "Hosea": ("Hos",), "Joel": ("Joel",), "Amos": ("Amos",),
-    "Obadiah": ("Obad",), "Jonah": ("Jonah",), "Micah": ("Mic",),
-    "Nahum": ("Nah",), "Habakkuk": ("Hab",), "Zephaniah": ("Zeph",),
-    "Haggai": ("Hag",), "Zechariah": ("Zech",), "Malachi": ("Mal",),
+    "Genesis": (LxxSource("Gen"),), "Exodus": (LxxSource("Exod"),),
+    "Leviticus": (LxxSource("Lev"),), "Numbers": (LxxSource("Num"),),
+    "Deuteronomy": (LxxSource("Deut"),), "Joshua": (LxxSource("JoshB"),),
+    "Judges": (LxxSource("JudgB"),), "Ruth": (LxxSource("Ruth"),),
+    "I Samuel": (LxxSource("1Sam/K"),), "II Samuel": (LxxSource("2Sam/K"),),
+    "I Kings": (LxxSource("1/3Kgs"),), "II Kings": (LxxSource("2/4Kgs"),),
+    "I Chronicles": (LxxSource("1Chr"),), "II Chronicles": (LxxSource("2Chr"),),
+    "Ezra": (LxxSource("2Esdr"),), "Nehemiah": (LxxSource("2Esdr", 10),),
+    "Esther": (LxxSource("Esth"),), "Job": (LxxSource("Job"),),
+    "Psalms": (LxxSource("Ps"),), "Proverbs": (LxxSource("Prov"),),
+    "Ecclesiastes": (LxxSource("Qoh"),), "Song of Solomon": (LxxSource("Cant"),),
+    "Isaiah": (LxxSource("Isa"),), "Jeremiah": (LxxSource("Jer"),),
+    "Lamentations": (LxxSource("Lam"),), "Ezekiel": (LxxSource("Ezek"),),
+    "Daniel": (LxxSource("Dan"),), "Hosea": (LxxSource("Hos"),),
+    "Joel": (LxxSource("Joel"),), "Amos": (LxxSource("Amos"),),
+    "Obadiah": (LxxSource("Obad"),), "Jonah": (LxxSource("Jonah"),),
+    "Micah": (LxxSource("Mic"),), "Nahum": (LxxSource("Nah"),),
+    "Habakkuk": (LxxSource("Hab"),), "Zephaniah": (LxxSource("Zeph"),),
+    "Haggai": (LxxSource("Hag"),), "Zechariah": (LxxSource("Zech"),),
+    "Malachi": (LxxSource("Mal"),),
 }
 GNT_BOOKS = {
     "Matthew": ("Matt", "Mt"), "Mark": ("Mark", "Mk"), "Luke": ("Luke", "Lk"),
@@ -69,57 +84,90 @@ def connect(database):
     path = DB_DIR / database
     if not path.exists():
         raise FileNotFoundError(f"Base de dados não encontrada: {path.name}")
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         yield connection
     finally:
         connection.close()
 
 
-def books():
+@lru_cache(maxsize=1)
+def _books_by_id():
     with connect("ARA.sqlite") as db:
         rows = db.execute(
             """SELECT b.id, b.name, b.book_reference_id, t.name
                FROM book b JOIN testament t ON t.id = b.testament_reference_id
                ORDER BY b.id"""
         ).fetchall()
-    return [Livro(*row) for row in rows]
+    return {row[0]: Livro(*row) for row in rows}
+
+
+def books():
+    return list(_books_by_id().values())
 
 
 def get_book(book_id):
-    return next((book for book in books() if book.id == book_id), None)
+    return _books_by_id().get(book_id)
+
+
+@lru_cache(maxsize=1)
+def _ara_verses():
+    with connect("ARA.sqlite") as db:
+        rows = db.execute(
+            "SELECT book_id, chapter, verse, text FROM verse "
+            "ORDER BY book_id, chapter, verse"
+        ).fetchall()
+    return {(book_id, chapter, verse): text for book_id, chapter, verse, text in rows}
+
+
+@lru_cache(maxsize=1)
+def _ara_chapter_numbers():
+    chapters_by_book = {}
+    for book_id, chapter, _ in _ara_verses():
+        book_chapters = chapters_by_book.setdefault(book_id, [])
+        if not book_chapters or book_chapters[-1] != chapter:
+            book_chapters.append(chapter)
+    return {book_id: tuple(numbers) for book_id, numbers in chapters_by_book.items()}
+
+
+@lru_cache(maxsize=1)
+def _ara_verse_keys():
+    return tuple(_ara_verses())
+
+
+@lru_cache(maxsize=1)
+def _ara_folded_verses():
+    return {key: _fold_text(text) for key, text in _ara_verses().items()}
 
 
 def chapters(book):
-    with connect("ARA.sqlite") as db:
-        rows = db.execute(
-            "SELECT chapter, count(*) FROM verse WHERE book_id = ? GROUP BY chapter ORDER BY chapter",
-            (book.id,),
-        ).fetchall()
-    return [Capitulo(book, row[0]) for row in rows]
+    return [
+        Capitulo(book, number)
+        for number in _ara_chapter_numbers().get(book.id, ())
+    ]
 
 
 def _verse_text(book, chapter, verse):
-    with connect("ARA.sqlite") as db:
-        row = db.execute(
-            "SELECT text FROM verse WHERE book_id = ? AND chapter = ? AND verse = ?",
-            (book.id, chapter, verse),
-        ).fetchone()
-    return row[0] if row else None
+    return _ara_verses().get((book.id, chapter, verse))
+
+
+@lru_cache(maxsize=1)
+def _strongs_by_number():
+    with connect("strongs.sqlite") as db:
+        return {
+            number: (lemma, xlit, pronounce, description)
+            for number, lemma, xlit, pronounce, description in db.execute(
+                "SELECT number, lemma, xlit, pronounce, description FROM strongs"
+            )
+        }
 
 
 def _morphologies(rows, strong_codes=()):
-    strong_by_number = {}
+    all_strongs = _strongs_by_number()
     codes = tuple(dict.fromkeys(code for code in strong_codes if code))
-    if codes:
-        placeholders = ",".join("?" for _ in codes)
-        with connect("strongs.sqlite") as db:
-            strong_by_number = {
-                row[0]: row[1:] for row in db.execute(
-                    f"SELECT number, lemma, xlit, pronounce, description FROM strongs WHERE number IN ({placeholders})",
-                    codes,
-                )
-            }
+    strong_by_number = {
+        code: all_strongs[code] for code in codes if code in all_strongs
+    }
     return [
         _morphology_with_greek_lexicon(lemma, code, strong_code, strong_by_number)
         for lemma, code, strong_code in rows
@@ -173,51 +221,74 @@ def _alignment_indexes():
     hebrew_alignment = {}
     greek_alignment = {}
     with ARA_ALIGNMENT_PATH.open(encoding="utf-8-sig", newline="") as source:
-        reader = csv.DictReader(source, delimiter="\t")
+        reader = csv.reader(source, delimiter="\t")
+        header = next(reader, None) or []
         required_fields = {
             "livro", "capitulo", "verso", "forma_hbr", "strong_hbr", "grego",
             "strong_grg", "port", "punct",
         }
-        if not required_fields.issubset(reader.fieldnames or ()):
+        if not required_fields.issubset(header):
             raise ValueError(
                 f"Colunas obrigatórias ausentes em {ARA_ALIGNMENT_PATH.name}"
             )
+        column = {name: header.index(name) for name in required_fields}
+        livro_col = column["livro"]
+        capitulo_col = column["capitulo"]
+        verso_col = column["verso"]
+        grego_col = column["grego"]
+        strong_grg_col = column["strong_grg"]
+        port_col = column["port"]
+        punct_col = column["punct"]
 
         active_key = None
         active_group = None
         for row in reader:
-            book_id = int(row["livro"])
+            book_id = int(row[livro_col])
             if 1 <= book_id <= 39:
-                form_field, strong_field = "forma_hbr", "strong_hbr"
+                form_col = column["forma_hbr"]
+                strong_col = column["strong_hbr"]
                 alignment = hebrew_alignment
             elif 40 <= book_id <= 66:
-                form_field, strong_field = "grego", "strong_grg"
+                form_col = column["grego"]
+                strong_col = column["strong_grg"]
                 alignment = greek_alignment
             else:
                 continue
-            key = (book_id, int(row["capitulo"]), int(row["verso"]))
+            key = (book_id, int(row[capitulo_col]), int(row[verso_col]))
             if key != active_key:
                 active_key = key
                 active_group = None
 
-            form = row[form_field].strip()
-            strong = row[strong_field].strip()
+            form = row[form_col].strip()
+            strong = row[strong_col].strip()
+            grego = row[grego_col].strip()
+            strong_grg = row[strong_grg_col].strip()
             if bool(form) != bool(strong):
                 raise ValueError(
                     f"Forma e Strong incompatíveis no alinhamento de {key}"
                 )
+            if bool(grego) != bool(strong_grg):
+                raise ValueError(
+                    f"Grego e Strong grego incompatíveis no alinhamento de {key}"
+                )
             if form:
-                active_group = {"form": form, "strong": strong, "port": []}
+                active_group = {
+                    "form": form,
+                    "strong": strong,
+                    "grego": grego,
+                    "strong_grg": strong_grg,
+                    "port": [],
+                }
                 alignment.setdefault(key, []).append(active_group)
             elif active_group is None:
                 raise ValueError(
                     f"Linha sem âncora no início do alinhamento de {key}"
                 )
 
-            port = row["port"].strip()
+            port = row[port_col].strip()
             if port:
                 active_group["port"].append(
-                    f"{port}{row['punct'].strip()}"
+                    f"{port}{row[punct_col].strip()}"
                 )
 
     return hebrew_alignment, greek_alignment
@@ -231,16 +302,100 @@ def _gnt_alignment_index():
     return _alignment_indexes()[1]
 
 
-def _ara_hebrew_alignment(book_id, chapter, verse):
+def _normalize_greek_match(value):
+    normalized = unicodedata.normalize(
+        "NFD", (value or "").strip().casefold()
+    )
+    normalized = "".join(
+        char for char in normalized if unicodedata.category(char) != "Mn"
+    )
+    return normalized.replace("ς", "σ")
+
+
+def _align_lxx_to_groups(groups, lxx_words):
+    """Casa cada grupo hebraico da TSV com uma palavra da LXX em ordem.
+
+    A correspondência usa o Strong grego da TSV e, como alternativa, o lema/forma
+    grega normalizados (sem acentos, caixa e sigma final). A primeira passada
+    preserva a ordem do versículo; uma segunda passada recupera grupos que ficaram
+    sem par por inversão de ordem entre hebraico e grego.
+    """
+    assignments = [None] * len(groups)
+    if not groups or not lxx_words:
+        return assignments, False
+
+    group_keys = [
+        (
+            _normalize_greek_match(group.get("grego", "")),
+            (group.get("strong_grg") or "").strip(),
+        )
+        for group in groups
+    ]
+    word_keys = []
+    for word in lxx_words:
+        morphology = word.get("morphology")
+        word_keys.append(
+            (
+                _normalize_greek_match(word.get("lemma", "")),
+                _normalize_greek_match(word.get("form", "")),
+                (getattr(morphology, "strong", "") or "").strip(),
+            )
+        )
+
+    def matches(group_key, word_key):
+        normalized_grego, strong_grg = group_key
+        normalized_lemma, normalized_form, lxx_strong = word_key
+        if strong_grg and lxx_strong and strong_grg != lxx_strong:
+            return False
+        if strong_grg and strong_grg == lxx_strong:
+            return True
+        if not normalized_grego:
+            return False
+        return normalized_grego in {normalized_lemma, normalized_form}
+
+    used = set()
+    cursor = 0
+    for group_index, group_key in enumerate(group_keys):
+        if not group_key[0] and not group_key[1]:
+            continue
+        for word_index in range(cursor, len(word_keys)):
+            if word_index in used:
+                continue
+            if matches(group_key, word_keys[word_index]):
+                assignments[group_index] = lxx_words[word_index]
+                used.add(word_index)
+                cursor = word_index + 1
+                break
+
+    for group_index, group_key in enumerate(group_keys):
+        if assignments[group_index] is not None:
+            continue
+        if not group_key[0] and not group_key[1]:
+            continue
+        for word_index, word_key in enumerate(word_keys):
+            if word_index in used:
+                continue
+            if matches(group_key, word_key):
+                assignments[group_index] = lxx_words[word_index]
+                used.add(word_index)
+                break
+
+    return assignments, len(used) == len(lxx_words)
+
+
+def _ara_hebrew_alignment_with_lxx(book_id, chapter, verse, lxx_words=()):
     groups = _ara_alignment_index().get((book_id, chapter, verse), ())
     if not groups:
-        return []
+        return [], False
 
+    greek_assignments, lxx_fully_aligned = _align_lxx_to_groups(
+        groups, lxx_words
+    )
     morphologies = _morphologies(
         [(group["form"], "", group["strong"]) for group in groups],
         [group["strong"] for group in groups],
     )
-    return [
+    alignment = [
         {
             "port": tuple(group["port"]),
             "hebrew": {
@@ -248,9 +403,18 @@ def _ara_hebrew_alignment(book_id, chapter, verse):
                 "lemma": morphology.lema,
                 "morphology": morphology,
             },
+            "greek": greek,
         }
-        for group, morphology in zip(groups, morphologies)
+        for group, morphology, greek in zip(
+            groups, morphologies, greek_assignments
+        )
     ]
+    return alignment, lxx_fully_aligned
+
+
+def _ara_hebrew_alignment(book_id, chapter, verse):
+    alignment, _ = _ara_hebrew_alignment_with_lxx(book_id, chapter, verse)
+    return alignment
 
 
 def _gnt_port_alignment(book_id, chapter, verse):
@@ -277,30 +441,59 @@ def _gnt_port_alignment(book_id, chapter, verse):
 
 @lru_cache(maxsize=1)
 def _hebrew_strong_concordance_index():
+    available_studies = {
+        key: text
+        for key, text in _ara_verses().items()
+        if 1 <= key[0] <= 39
+    }
     verses = {}
     by_strong = {}
     for key, groups in _ara_alignment_index().items():
-        port_text = []
         occurrences = {}
         for group in groups:
-            port_text.extend(group["port"])
             strong = group["strong"]
             occurrences[strong] = occurrences.get(strong, 0) + 1
-        verse_entry = {
-            "port_text": " ".join(port_text),
+        verses[key] = {
+            "port_text": (
+                available_studies[key]
+                if key in available_studies
+                else " ".join(
+                    word for group in groups for word in group["port"]
+                )
+            ),
             "occurrences": occurrences,
         }
-        verses[key] = verse_entry
         for strong, count in occurrences.items():
             by_strong.setdefault(strong, []).append((key, count))
 
-    with connect("ARA.sqlite") as db:
-        available_studies = {
-            (book_id, chapter, verse)
-            for book_id, chapter, verse in db.execute(
-                "SELECT book_id, chapter, verse FROM verse WHERE book_id BETWEEN 1 AND 39"
-            )
+    oshb_only = set(available_studies).difference(verses)
+    if oshb_only:
+        book_ids_by_name = {
+            name: book_id for book_id, name in enumerate(OSHB_BOOKS, 1)
         }
+        fallback_occurrences = {}
+        with connect("OSHB.db") as db:
+            for book_name, chapter, verse, lemma in db.execute(
+                "SELECT BookName, Chapter, Verse, Lemma FROM Words ORDER BY WordIndex"
+            ):
+                key = (book_ids_by_name.get(book_name), chapter, verse)
+                if key not in oshb_only:
+                    continue
+                strong = _strong_number(lemma)
+                if strong:
+                    counts = fallback_occurrences.setdefault(key, {})
+                    counts[strong] = counts.get(strong, 0) + 1
+        for key in sorted(fallback_occurrences):
+            occurrences = fallback_occurrences[key]
+            verses[key] = {
+                "port_text": available_studies[key],
+                "occurrences": occurrences,
+            }
+            for strong, count in occurrences.items():
+                by_strong.setdefault(strong, []).append((key, count))
+
+    for entries in by_strong.values():
+        entries.sort(key=lambda item: item[0])
 
     book_labels = {
         book.id: book.nome for book in books() if 1 <= book.id <= 39
@@ -314,8 +507,10 @@ def _hebrew_strong_concordance_index():
 
 
 def hebrew_strong_concordance(strong_number):
-    if not re.fullmatch(r"H\d+", strong_number or ""):
+    match = re.fullmatch(r"H0*(\d{1,6})", str(strong_number or ""))
+    if not match or int(match.group(1)) == 0:
         raise ValueError(f"Código Strong hebraico inválido: {strong_number}")
+    strong_number = f"H{int(match.group(1))}"
 
     index = _hebrew_strong_concordance_index()
     grouped_books = {}
@@ -367,6 +562,11 @@ def hebrew_strong_concordance(strong_number):
 
 @lru_cache(maxsize=1)
 def _gnt_strong_concordance_index():
+    available_studies = {
+        key: text
+        for key, text in _ara_verses().items()
+        if 40 <= key[0] <= 66
+    }
     verses = {}
     by_strong = {}
     for key, groups in _gnt_alignment_index().items():
@@ -379,19 +579,18 @@ def _gnt_strong_concordance_index():
                 continue
             occurrences[strong] = occurrences.get(strong, 0) + 1
         verses[key] = {
-            "port_text": " ".join(port_text),
+            "port_text": (
+                available_studies[key]
+                if key in available_studies
+                else " ".join(port_text)
+            ),
             "occurrences": occurrences,
         }
         for strong, count in occurrences.items():
             by_strong.setdefault(strong, []).append((key, count))
 
-    with connect("ARA.sqlite") as db:
-        available_studies = {
-            (book_id, chapter, verse)
-            for book_id, chapter, verse in db.execute(
-                "SELECT book_id, chapter, verse FROM verse WHERE book_id BETWEEN 40 AND 66"
-            )
-        }
+    for entries in by_strong.values():
+        entries.sort(key=lambda item: item[0])
 
     book_labels = {
         book.id: book.nome for book in books() if 40 <= book.id <= 66
@@ -456,22 +655,94 @@ def gnt_strong_concordance(strong_number):
     }
 
 
-def _lxx_words(book_name, chapter, verse):
-    names = LXX_BOOKS.get(book_name)
-    if not names:
-        return []
-    placeholders = ",".join("?" for _ in names)
+@lru_cache(maxsize=1)
+def _lxx_chapter_index():
+    ara_chapters_by_name = {
+        OSHB_BOOKS[book_id - 1]: numbers
+        for book_id, numbers in _ara_chapter_numbers().items()
+        if 1 <= book_id <= len(OSHB_BOOKS)
+    }
+    chapter_lookup = {}
+    owners_by_source = {}
+    for book_name, sources in LXX_BOOKS.items():
+        canonical_chapters = ara_chapters_by_name.get(book_name, ())
+        for source in sources:
+            owners_by_source.setdefault(source.book_name, set()).add(book_name)
+            for chapter in canonical_chapters:
+                source_chapter = chapter + source.chapter_offset
+                key = (source.book_name, source_chapter)
+                target = (book_name, chapter)
+                if key in chapter_lookup and chapter_lookup[key] != target:
+                    raise ValueError(
+                        f"Mapeamento LXX ambíguo para {key}: "
+                        f"{chapter_lookup[key]} e {target}"
+                    )
+                chapter_lookup[key] = target
+
+    single_owners = {
+        source_name: next(iter(names))
+        for source_name, names in owners_by_source.items()
+        if len(names) == 1
+    }
+    return chapter_lookup, single_owners
+
+
+def _lxx_source_book_names():
+    return {
+        source.book_name
+        for sources in LXX_BOOKS.values()
+        for source in sources
+    }
+
+
+@lru_cache(maxsize=1)
+def _lxx_verses():
+    chapter_lookup, single_owners = _lxx_chapter_index()
+    source_names = sorted(_lxx_source_book_names())
+    placeholders = ",".join("?" for _ in source_names)
+    grouped = {}
     with connect("lxx.db") as db:
         rows = db.execute(
-            f"""SELECT word, word_root, morphology FROM content
-                WHERE book_name IN ({placeholders}) AND chapter_nr = ? AND verse_nr = ?
-                ORDER BY CASE book_name {''.join(f' WHEN ? THEN {i}' for i, _ in enumerate(names))} ELSE 999 END, word_nr""",
-            (*names, chapter, verse, *names),
-        ).fetchall()
-    strong_codes = [
-        _lxx_strong_number_for_word(form, lemma)
-        for form, lemma, _ in rows
-    ]
+            f"""SELECT book_name, chapter_nr, verse_nr, word, word_root, morphology
+                FROM content WHERE book_name IN ({placeholders})
+                ORDER BY book_name, chapter_nr, verse_nr, word_nr""",
+            source_names,
+        )
+        for source_book, chapter, verse, form, lemma, morphology in rows:
+            chapter_value = _concordance_number(chapter)
+            target = chapter_lookup.get((source_book, chapter_value))
+            if target is not None:
+                canonical_book, canonical_chapter = target
+            elif source_book in single_owners:
+                canonical_book = single_owners[source_book]
+                canonical_chapter = chapter_value
+            else:
+                continue
+            key = (
+                canonical_book,
+                canonical_chapter,
+                _concordance_number(verse),
+            )
+            grouped.setdefault(key, []).append((form, lemma, morphology))
+    return grouped
+
+
+def _lxx_words(book_name, chapter, verse):
+    if book_name not in LXX_BOOKS:
+        return []
+    key = (
+        book_name,
+        _concordance_number(chapter),
+        _concordance_number(verse),
+    )
+    rows = _lxx_verses().get(key, ())
+    resolved_by_pair = {}
+    strong_codes = []
+    for form, lemma, _ in rows:
+        pair = (form, lemma)
+        if pair not in resolved_by_pair:
+            resolved_by_pair[pair] = _lxx_strong_number_for_word(form, lemma)
+        strong_codes.append(resolved_by_pair[pair])
     morphologies = _morphologies(
         [(lemma, morph, strong) for (_, lemma, morph), strong in zip(rows, strong_codes)],
         strong_codes,
@@ -483,7 +754,7 @@ def _lxx_words(book_name, chapter, verse):
 
 
 def _normalize_greek_lemma(lemma):
-    normalized = unicodedata.normalize("NFD", lemma.casefold())
+    normalized = unicodedata.normalize("NFD", (lemma or "").casefold())
     return "".join(char for char in normalized if unicodedata.category(char) != "Mn")
 
 
@@ -500,8 +771,10 @@ def _tbesg_lemma_keys(lemma):
 
 
 def _normalize_greek_strong_number(number):
-    match = re.fullmatch(r"G0*(\d+)", number or "")
-    return f"G{int(match.group(1))}" if match else None
+    match = re.fullmatch(r"G0*(\d{1,6})", str(number or ""))
+    if not match or int(match.group(1)) == 0:
+        return None
+    return f"G{int(match.group(1))}"
 
 
 def _plain_dictionary_text(value):
@@ -641,12 +914,10 @@ def _sbl_greek_strong_index():
         xml_rows = db.execute(
             "SELECT content FROM bible WHERE content IS NOT NULL"
         ).fetchall()
-        with connect("strongs.sqlite") as strongs_db:
-            valid_numbers = {
-                row[0] for row in strongs_db.execute(
-                    "SELECT number FROM strongs WHERE number LIKE 'G%'"
-                )
-            }
+        valid_numbers = {
+            number for number in _strongs_by_number()
+            if number.startswith("G")
+        }
 
     by_form = {}
     for (xml_content,) in xml_rows:
@@ -682,28 +953,18 @@ def _lxx_strong_number_for_word(form, lemma):
 
 @lru_cache(maxsize=1)
 def _lxx_strong_pair_index():
-    book_names = tuple(dict.fromkeys(
-        name for aliases in LXX_BOOKS.values() for name in aliases
-    ))
-    placeholders = ",".join("?" for _ in book_names)
-    with connect("lxx.db") as db:
-        rows = db.execute(
-            f"""SELECT word, word_root FROM content
-                WHERE book_name IN ({placeholders})""",
-            book_names,
-        ).fetchall()
-
     pairs_by_lemma = {}
-    resolved_by_word = {}
-    for form, lemma in rows:
-        pair = (form, lemma)
-        if pair not in resolved_by_word:
-            resolved_by_word[pair] = _lxx_strong_number_for_word(form, lemma)
-        strong_number = resolved_by_word[pair]
-        if strong_number is None:
-            continue
-        for key in _tbesg_lemma_keys(lemma):
-            pairs_by_lemma.setdefault(key, set()).add(strong_number)
+    resolved_by_pair = {}
+    for rows in _lxx_verses().values():
+        for form, lemma, _ in rows:
+            pair = (form, lemma)
+            if pair not in resolved_by_pair:
+                resolved_by_pair[pair] = _lxx_strong_number_for_word(form, lemma)
+            strong_number = resolved_by_pair[pair]
+            if strong_number is None:
+                continue
+            for key in _tbesg_lemma_keys(lemma):
+                pairs_by_lemma.setdefault(key, set()).add(strong_number)
 
     return {
         key: frozenset(numbers)
@@ -821,49 +1082,47 @@ def _gnt_strong_number(element):
 
 @lru_cache(maxsize=2)
 def _greek_concordance_index(corpus):
-    if corpus == "lxx":
-        corpus_books = LXX_BOOKS
-    elif corpus == "gnt":
-        corpus_books = GNT_BOOKS
-    else:
+    if corpus not in {"lxx", "gnt"}:
         raise ValueError(f"Corpus grego não reconhecido: {corpus}")
-
-    alias_to_book = {
-        alias: book_name
-        for book_name, aliases in corpus_books.items()
-        for alias in aliases
-    }
-    placeholders = ",".join("?" for _ in alias_to_book)
+    corpus_books = LXX_BOOKS if corpus == "lxx" else GNT_BOOKS
     verses = {}
 
     if corpus == "lxx":
-        resolved_by_word = {}
-        with connect("lxx.db") as db:
-            rows = db.execute(
-                f"""SELECT book_name, chapter_nr, verse_nr, word, word_root
-                    FROM content WHERE book_name IN ({placeholders})
-                    ORDER BY book_name, chapter_nr, verse_nr, word_nr""",
-                tuple(alias_to_book),
-            )
-            for source_book, chapter, verse, form, lemma in rows:
-                book_name = alias_to_book[source_book]
-                chapter = _concordance_number(chapter)
-                verse = _concordance_number(verse)
-                key = (book_name, chapter, verse)
-                entry = verses.setdefault(key, {"segments": [], "counts": {}})
+        resolved_by_pair = {}
+        for (book_name, chapter, verse), rows in _lxx_verses().items():
+            key = (book_name, chapter, verse)
+            entry = verses.setdefault(key, {"segments": [], "counts": {}})
+            for form, lemma, _ in rows:
                 if entry["segments"]:
                     _append_concordance_segment(entry["segments"], " ", None)
                 pair = (form, lemma)
-                if pair not in resolved_by_word:
-                    resolved_by_word[pair] = _lxx_strong_number_for_word(form, lemma)
-                strong_number = resolved_by_word[pair]
+                if pair not in resolved_by_pair:
+                    resolved_by_pair[pair] = _lxx_strong_number_for_word(form, lemma)
+                strong_number = resolved_by_pair[pair]
                 _append_concordance_segment(entry["segments"], form, strong_number)
                 if strong_number:
                     entry["counts"][strong_number] = (
                         entry["counts"].get(strong_number, 0) + 1
                     )
     else:
+        alias_to_book = {
+            alias: book_name
+            for book_name, aliases in GNT_BOOKS.items()
+            for alias in aliases
+        }
         with connect("gnt.db") as db:
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            columns = {
+                row[1] for row in db.execute('PRAGMA table_info("bible")')
+            } if "bible" in tables else set()
+            if not {"book", "chapter", "verse", "content"}.issubset(columns):
+                raise ValueError(
+                    "A tabela bible de gnt.db não contém o XML esperado para a concordância."
+                )
             rows = db.execute(
                 "SELECT book, chapter, verse, content FROM bible ORDER BY book, chapter, verse"
             )
@@ -910,23 +1169,21 @@ def _greek_concordance_index(corpus):
         book_ids[book_name] = book.id
 
     book_order = {book_name: index for index, book_name in enumerate(corpus_books)}
-    with connect("ARA.sqlite") as db:
-        available_studies = {
-            (book_id, chapter, verse): text
-            for book_id, chapter, verse, text in db.execute(
-                "SELECT book_id, chapter, verse, text FROM verse"
-            )
-        }
+    available_studies = _ara_verses()
     by_strong = {}
     for key, entry in verses.items():
         for strong_number in entry["counts"]:
             by_strong.setdefault(strong_number, []).append(key)
-    for keys in by_strong.values():
-        keys.sort(key=lambda key: (
+    sort_keys = {
+        key: (
             book_order[key[0]],
             _concordance_number_sort_key(key[1]),
             _concordance_number_sort_key(key[2]),
-        ))
+        )
+        for key in verses
+    }
+    for keys in by_strong.values():
+        keys.sort(key=sort_keys.__getitem__)
 
     return {
         "verses": verses,
@@ -1042,15 +1299,38 @@ def greek_concordance(corpus, strong_number):
     }
 
 
+def chapter_verses(book, chapter):
+    keys = _ara_verse_keys()
+    verses_by_key = _ara_verses()
+    result = []
+    for key in keys[bisect_left(keys, (book.id, chapter, 0)):]:
+        if key[0] != book.id or key[1] != chapter:
+            break
+        result.append(Versiculo(book, chapter, key[2], verses_by_key[key]))
+    return result
+
+
+def _verse_location(key):
+    if key is None:
+        return None
+    return dict(zip(("book_id", "chapter", "verse"), key))
+
+
 def verse_detail(book, chapter, verse):
     text = _verse_text(book, chapter, verse)
     if text is None:
         return None
-    source_name = OSHB_BOOKS[book.id - 1] if book.id <= 39 else None
-    alignment = (
-        _ara_hebrew_alignment(book.id, chapter, verse)
-        if source_name else []
+    source_name = (
+        OSHB_BOOKS[book.id - 1]
+        if 1 <= book.id <= len(OSHB_BOOKS) else None
     )
+    greek_lxx = _lxx_words(source_name, chapter, verse) if source_name else []
+    if source_name:
+        alignment, lxx_fully_aligned = _ara_hebrew_alignment_with_lxx(
+            book.id, chapter, verse, greek_lxx
+        )
+    else:
+        alignment, lxx_fully_aligned = [], False
     gnt_alignment = (
         _gnt_port_alignment(book.id, chapter, verse)
         if book.id >= 40 else []
@@ -1066,32 +1346,17 @@ def verse_detail(book, chapter, verse):
         "exibindo o hebraico da base OSHB."
         if source_name and not alignment else None
     )
-    greek_lxx = _lxx_words(source_name, chapter, verse) if source_name else []
     greek_gnt, gnt_note = _gnt_words(_english_nt_book(book.id), chapter, verse) if book.id >= 40 else ([], None)
-    with connect("ARA.sqlite") as db:
-        verse_keys = db.execute(
-            "SELECT book_id, chapter, verse FROM verse "
-            "ORDER BY book_id, chapter, verse"
-        ).fetchall()
-    current_index = next(
-        (
-            index
-            for index, key in enumerate(verse_keys)
-            if key == (book.id, chapter, verse)
-        ),
-        None,
+    key = (book.id, chapter, verse)
+    verse_keys = _ara_verse_keys()
+    position = bisect_left(verse_keys, key)
+    previous_verse = _verse_location(
+        verse_keys[position - 1] if position > 0 else None
     )
-    previous_verse = None
-    next_verse = None
-    if current_index is not None:
-        if current_index > 0:
-            previous_verse = dict(
-                zip(("book_id", "chapter", "verse"), verse_keys[current_index - 1])
-            )
-        if current_index + 1 < len(verse_keys):
-            next_verse = dict(
-                zip(("book_id", "chapter", "verse"), verse_keys[current_index + 1])
-            )
+    next_verse = _verse_location(
+        verse_keys[position + 1]
+        if position + 1 < len(verse_keys) else None
+    )
     return {
         "verse": Versiculo(book, chapter, verse, text, tuple(hebrew)),
         "hebrew": hebrew,
@@ -1099,6 +1364,7 @@ def verse_detail(book, chapter, verse):
         "gnt_alignment": gnt_alignment,
         "alignment_note": alignment_note,
         "lxx": greek_lxx,
+        "lxx_fully_aligned": lxx_fully_aligned,
         "gnt": greek_gnt,
         "gnt_note": gnt_note,
         "previous_verse": previous_verse,
@@ -1118,12 +1384,15 @@ def _english_nt_book(book_id):
     return names[index] if 0 <= index < len(names) else ""
 
 
-def _normalize(value):
+def _fold_text(value):
     normalized = unicodedata.normalize("NFD", value.casefold())
     return "".join(
-        char for char in normalized
-        if unicodedata.category(char) != "Mn" and char != "/"
+        char for char in normalized if unicodedata.category(char) != "Mn"
     )
+
+
+def _normalize(value):
+    return _fold_text(value).replace("/", "")
 
 
 def _strong_number(lemma):
@@ -1132,18 +1401,27 @@ def _strong_number(lemma):
 
 
 def search_ara(query, limit=30):
-    with connect("ARA.sqlite") as db:
-        rows = db.execute(
-            """SELECT b.id, b.name, v.chapter, v.verse, v.text
-               FROM verse v JOIN book b ON b.id = v.book_id
-               WHERE v.text LIKE ? COLLATE NOCASE
-               ORDER BY b.id, v.chapter, v.verse LIMIT ?""",
-            (f"%{query}%", limit),
-        ).fetchall()
-    return [
-        {"book": Livro(row[0], row[1], row[0], ""), "chapter": row[2], "number": row[3], "text": row[4]}
-        for row in rows
-    ]
+    needle = _fold_text(str(query))
+    limit = int(limit)
+    if not needle or limit <= 0:
+        return []
+    verses_by_key = _ara_verses()
+    books_by_id = _books_by_id()
+    results = []
+    for key, folded_text in _ara_folded_verses().items():
+        if needle in folded_text:
+            book_id, chapter, verse = key
+            book = books_by_id.get(book_id)
+            if book is not None:
+                results.append({
+                    "book": book,
+                    "chapter": chapter,
+                    "number": verse,
+                    "text": verses_by_key[key],
+                })
+                if len(results) >= limit:
+                    break
+    return results
 
 
 def search_reference(query):
@@ -1151,6 +1429,8 @@ def search_reference(query):
     if not match:
         return None
     book_query, chapter, verse = match.groups()
+    if len(chapter) > 9 or len(verse) > 9:
+        return None
     normalized = _normalize(book_query).strip()
     found = next((b for b in books() if _normalize(b.nome) == normalized), None)
     if not found:

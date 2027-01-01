@@ -1,4 +1,15 @@
 {
+  "name": "app-biblia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Extrator interlinear para o aplicativo Texto & Palavra",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "extract:hebraico": "node extrair_port_interlinear.js hebraico",
+    "extract:grego": "node extrair_port_interlinear.js grego"
+  },
   "dependencies": {
     "puppeteer": "^26.3.0"
   }

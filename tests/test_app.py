@@ -26,6 +26,10 @@ class BibleAppTests(unittest.TestCase):
     def test_old_testament_verse_uses_tsv_hebrew_groups_and_separate_lxx(self):
         detail = bible_data.verse_detail(bible_data.get_book(1), 1, 1)
         self.assertEqual(detail["alignment"][0]["port"], ("No", "princípio,"))
+        self.assertEqual(
+            " ".join(word for group in detail["alignment"] for word in group["port"]),
+            "No princípio, criou Deus os céus e a terra.",
+        )
         self.assertEqual(detail["alignment"][0]["hebrew"]["form"], "רֵאשִׁית")
         self.assertEqual(detail["gnt_alignment"], [])
         self.assertEqual(
@@ -42,17 +46,75 @@ class BibleAppTests(unittest.TestCase):
         self.assertNotIn('class="translation-card ara-card"', html)
         self.assertIn('aria-label="Alinhamento ARA e hebraico"', html)
         self.assertNotIn("ALMEIDA REVISTA E ATUALIZADA", html)
-        self.assertIn("No princípio,", html)
+        self.assertIn(
+            '<span class="alignment-port" lang="pt">No princípio,</span>', html
+        )
+        self.assertIn(
+            '<span class="alignment-port" lang="pt">a terra.</span>', html
+        )
         self.assertIn('class="translation-card lxx-unaligned-card"', html)
         self.assertIn('id="lxx-word-1" role="tooltip"', html)
         self.assertIn('data-concordance="gnt" data-strong="G1722"', html)
 
+    def test_old_testament_alignment_puts_lxx_greek_after_portuguese(self):
+        detail = bible_data.verse_detail(bible_data.get_book(1), 1, 1)
+        first = detail["alignment"][0]
+        self.assertEqual(first["greek"]["form"], "ἀρχῇ")
+        self.assertEqual(first["greek"]["morphology"].strong, "G746")
+        self.assertIsNone(detail["alignment"][1]["greek"])
+        self.assertFalse(detail["lxx_fully_aligned"])
+
+        html = self.client.get("/versiculo/1/1/1").get_data(as_text=True)
+        first_cell = html[html.index("<tbody>") : html.index("</td>")]
+        self.assertLess(
+            first_cell.index("alignment-hebrew"),
+            first_cell.index("alignment-port"),
+        )
+        self.assertLess(
+            first_cell.index("alignment-port"),
+            first_cell.index("alignment-greek"),
+        )
+        self.assertIn('id="aligned-lxx-word-1" role="tooltip"', html)
+        self.assertIn(
+            'data-concordance="gnt" data-strong="G746"', html
+        )
+        self.assertIn("SEPTUAGINTA · LXX", html)
+
+    def test_old_testament_hides_lxx_card_when_whole_verse_is_aligned(self):
+        detail = bible_data.verse_detail(bible_data.get_book(13), 1, 2)
+        self.assertTrue(detail["lxx_fully_aligned"])
+        self.assertTrue(all(group["greek"] for group in detail["alignment"]))
+
+        html = self.client.get("/versiculo/13/1/2").get_data(as_text=True)
+        self.assertNotIn("SEPTUAGINTA · LXX", html)
+        self.assertNotIn('class="translation-card lxx-unaligned-card"', html)
+        self.assertIn('id="aligned-lxx-word-1" role="tooltip"', html)
+        self.assertLess(
+            html.index("alignment-hebrew"),
+            html.index("alignment-port"),
+        )
+        self.assertLess(
+            html.index("alignment-port"),
+            html.index("alignment-greek"),
+        )
+
+    def test_alignment_groups_do_not_wrap_inside_cells(self):
+        css = (
+            Path(__file__).resolve().parent.parent / "static" / "style.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn(".alignment-table tbody{display:flex;flex-wrap:wrap", css)
+        self.assertIn(".alignment-table td{display:flex;flex:0 0 auto", css)
+        self.assertIn(
+            ".alignment-port{font:15px/1.6 var(--serif);white-space:nowrap}",
+            css,
+        )
+
     def test_old_testament_without_tsv_alignment_keeps_oshb_fallback(self):
-        detail = bible_data.verse_detail(bible_data.get_book(4), 16, 1)
+        detail = bible_data.verse_detail(bible_data.get_book(23), 38, 2)
         self.assertEqual(detail["alignment"], [])
         self.assertTrue(detail["hebrew"])
         self.assertIn("indisponível", detail["alignment_note"])
-        html = self.client.get("/versiculo/4/16/1").get_data(as_text=True)
+        html = self.client.get("/versiculo/23/38/2").get_data(as_text=True)
         self.assertIn('data-concordance="hebrew"', html)
 
     def test_hebrew_strong_concordance_returns_tsv_verse_and_aggregate_counts(self):
@@ -230,6 +292,14 @@ class BibleAppTests(unittest.TestCase):
         self.assertEqual(love["greek"]["morphology"].strong, "G25")
         self.assertEqual(world["port"], ("ao", "mundo"))
         self.assertEqual(only_begotten["port"], ("unigênito,",))
+        self.assertEqual(
+            " ".join(
+                word for group in detail["gnt_alignment"] for word in group["port"]
+            ),
+            "Porque Deus amou ao mundo de tal maneira que deu o seu Filho "
+            "unigênito, para que todo o que nele crê não pereça, mas tenha a "
+            "vida eterna.",
+        )
 
         response = self.client.get("/versiculo/43/3/16")
         html = response.get_data(as_text=True)

@@ -2,6 +2,19 @@ const puppeteer = require('puppeteer');
 const fs = require('fs');
 const path = require('path');
 
+function readIntEnv(name, defaultValue, minValue = 1) {
+    const raw = process.env[name];
+    if (raw === undefined) return defaultValue;
+    if (!/^\d+$/.test(raw) || Number(raw) < minValue || !Number.isSafeInteger(Number(raw))) {
+        throw new Error(`${name} deve ser um inteiro >= ${minValue}; recebido: ${JSON.stringify(raw)}`);
+    }
+    return Number(raw);
+}
+
+function cleanTsvField(value) {
+    return String(value ?? '').replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 (async () => {
     const block = process.argv[2]?.toLowerCase();
     if (block !== 'hebraico' && block !== 'grego') {
@@ -10,95 +23,118 @@ const path = require('path');
 
     const firstBookIndex = block === 'hebraico' ? 0 : 39;
     const blockLastBookIndex = block === 'hebraico' ? 38 : 65;
-    const requestedLastBookIndex = Number(process.env.LAST_BOOK_INDEX ?? blockLastBookIndex);
-    if (!Number.isInteger(requestedLastBookIndex) || requestedLastBookIndex < firstBookIndex) {
-        throw new Error(`LAST_BOOK_INDEX deve ser um índice de livro entre ${firstBookIndex + 1} e ${blockLastBookIndex + 1}`);
+    const requestedLastBookIndex = readIntEnv('LAST_BOOK_INDEX', blockLastBookIndex, 0);
+    if (requestedLastBookIndex < firstBookIndex || requestedLastBookIndex > blockLastBookIndex) {
+        throw new Error(
+            `LAST_BOOK_INDEX (índice base 0) deve estar entre ${firstBookIndex} e ${blockLastBookIndex}`
+        );
     }
+    const maxChapters = readIntEnv('MAX_CHAPTERS', Infinity, 1);
+    const maxVerses = readIntEnv('MAX_VERSES', Infinity, 1);
 
     const outputPath = path.resolve(process.env.OUTPUT_PATH || path.join(__dirname, 'db', 'alinha_ara.tsv'));
+    const lockPath = `${outputPath}.lock`;
     const header = 'livro\tcapitulo\tverso\tind_expr\tforma_hbr\tstrong_hbr\tgrego\tstrong_grg\tport\tpunct';
     const originalWordColumn = block === 'hebraico' ? 4 : 6;
     const strongColumn = block === 'hebraico' ? 5 : 7;
     const firstBookId = firstBookIndex + 1;
     const lastBookId = blockLastBookIndex + 1;
-    let resumePosition = null;
-    let resumeRows = [];
+    const strongPattern = block === 'hebraico' ? /^H[1-9]\d*$/ : /^G[1-9]\d*$/;
 
-    if (!fs.existsSync(outputPath)) {
-        if (block === 'grego') {
-            throw new Error(`O arquivo ${outputPath} não existe; execute primeiro o bloco hebraico.`);
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    let lockDescriptor;
+    try {
+        lockDescriptor = fs.openSync(lockPath, 'wx');
+    } catch (error) {
+        if (error.code === 'EEXIST') {
+            throw new Error(
+                `Já existe um lock em ${lockPath}; verifique se há outra extração em execução antes de removê-lo.`
+            );
         }
-        fs.writeFileSync(outputPath, header + '\n', 'utf8');
+        throw error;
     }
 
-    let existingContent = fs.readFileSync(outputPath, 'utf8');
-    let existingLines = existingContent.split(/\r?\n/);
-    if (existingLines[0] !== header) {
-        throw new Error(`Cabeçalho inesperado em ${outputPath}.`);
-    }
+    let browser = null;
+    try {
+        fs.writeFileSync(lockDescriptor, `${process.pid}\n`);
 
-    if (!existingContent.endsWith('\n')) {
-        const lastNewline = existingContent.lastIndexOf('\n');
-        if (lastNewline < 0) {
-            existingContent += '\n';
-        } else {
-            existingContent = existingContent.slice(0, lastNewline + 1);
-            fs.truncateSync(outputPath, Buffer.byteLength(existingContent, 'utf8'));
+        if (!fs.existsSync(outputPath)) {
+            if (block === 'grego') {
+                throw new Error(`O arquivo ${outputPath} não existe; execute primeiro o bloco hebraico.`);
+            }
+            fs.writeFileSync(outputPath, header + '\n', 'utf8');
+        }
+
+        let existingContent = fs.readFileSync(outputPath, 'utf8');
+        let existingLines = existingContent.split(/\r?\n/);
+        if ((existingLines[0] || '').replace(/^\uFEFF/, '') !== header) {
+            throw new Error(`Cabeçalho inesperado em ${outputPath}.`);
+        }
+
+        if (!existingContent.endsWith('\n')) {
+            const lastNewline = existingContent.lastIndexOf('\n');
+            if (lastNewline < 0) {
+                existingContent = header + '\n';
+            } else {
+                existingContent = existingContent.slice(0, lastNewline + 1);
+            }
+            fs.writeFileSync(outputPath, existingContent, 'utf8');
+            existingLines = existingContent.split(/\r?\n/);
             console.warn('Removida a última linha incompleta; ela será extraída novamente.');
         }
-        fs.writeFileSync(outputPath, existingContent, 'utf8');
-        existingLines = existingContent.split(/\r?\n/);
-    }
 
-    for (const [lineIndex, line] of existingLines.slice(1).entries()) {
-        if (!line) continue;
-        const columns = line.split('\t');
-        if (columns.length !== 10) {
-            throw new Error(`Linha TSV inválida ${lineIndex + 2} em ${outputPath}.`);
+        let resumePosition = null;
+        let resumeRows = [];
+        for (let lineIndex = 1; lineIndex < existingLines.length; lineIndex++) {
+            const line = existingLines[lineIndex];
+            if (!line) continue;
+            const columns = line.split('\t');
+            if (columns.length !== 10) {
+                throw new Error(
+                    `Linha ${lineIndex + 1} de ${outputPath} tem ${columns.length} colunas em vez de 10.`
+                );
+            }
+            const bookId = Number(columns[0]);
+            if (!Number.isInteger(bookId) || bookId < firstBookId || bookId > lastBookId) continue;
+
+            const position = {
+                bookId,
+                chapter: columns[1],
+                verse: columns[2],
+            };
+            if (
+                !resumePosition ||
+                resumePosition.bookId !== position.bookId ||
+                resumePosition.chapter !== position.chapter ||
+                resumePosition.verse !== position.verse
+            ) {
+                resumePosition = position;
+                resumeRows = [];
+            }
+            resumeRows.push(columns);
         }
-        const bookId = Number(columns[0]);
-        if (!Number.isInteger(bookId) || bookId < firstBookId || bookId > lastBookId) continue;
 
-        const position = {
-            bookId,
-            chapter: columns[1],
-            verse: columns[2],
-        };
-        if (
-            !resumePosition ||
-            resumePosition.bookId !== position.bookId ||
-            resumePosition.chapter !== position.chapter ||
-            resumePosition.verse !== position.verse
-        ) {
-            resumePosition = position;
-            resumeRows = [];
-        }
-        resumeRows.push(columns);
-    }
-
-    const browser = await puppeteer.launch({ headless: true });
-    try {
+        browser = await puppeteer.launch({ headless: true });
         const page = await browser.newPage();
-        await page.goto('https://bibliainterlinear.com.br/interlinear/', {
+        const response = await page.goto('https://bibliainterlinear.com.br/interlinear/', {
             waitUntil: 'networkidle2',
             timeout: 60000
         });
+        if (response && !response.ok()) {
+            throw new Error(`Falha ao abrir a página interlinear: HTTP ${response.status()}`);
+        }
 
         await page.waitForSelector('span.mx-2.inline-block');
 
         const lastBookIndex = Math.min(requestedLastBookIndex, blockLastBookIndex);
-        const maxChapters = process.env.MAX_CHAPTERS
-            ? Number(process.env.MAX_CHAPTERS)
-            : Infinity;
-        const maxVerses = process.env.MAX_VERSES
-            ? Number(process.env.MAX_VERSES)
-            : Infinity;
         let totalRows = 0;
 
         const setSelect = async (index, optionIndex) => {
             await page.evaluate(({ index, optionIndex }) => {
                 const select = document.querySelectorAll('select')[index];
-                if (!select || !select.options[optionIndex]) return;
+                if (!select || !select.options[optionIndex]) {
+                    throw new Error(`Opção ${optionIndex} ausente no seletor ${index}.`);
+                }
                 select.selectedIndex = optionIndex;
                 select.dispatchEvent(new Event('change', { bubbles: true }));
             }, { index, optionIndex });
@@ -127,8 +163,8 @@ const path = require('path');
                     .split(' ')
                     .filter(Boolean);
                 const originalWords = Array.from(container.querySelectorAll(`a[lang="${language}"]`)).map(link => ({
-                    forma: link.textContent.trim(),
-                    strong: (link.getAttribute('href') || '').replace(/^#strong/, '')
+                    forma: link.textContent.replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+                    strong: (link.getAttribute('href') || '').replace(/^#(?:strong)?/i, '').trim()
                 }));
                 return { portWords, originalWords };
             });
@@ -249,6 +285,16 @@ const path = require('path');
                     await setSelect(2, verseIndex);
                     await waitForSelection(bookIndex, chapterIndex, verseIndex);
                     const data = await extractVerse();
+                    const referenceLabel = `${bookId}:${chapterIndex + 1}:${verseIndex + 1}`;
+                    if (!data.expressions.length) {
+                        throw new Error(`Nenhuma expressão encontrada no versículo ${referenceLabel}.`);
+                    }
+                    if (!/^\d+$/.test(data.capitulo) || !/^\d+$/.test(data.verso)) {
+                        throw new Error(
+                            `Referência inválida no versículo ${referenceLabel}: ${data.capitulo}:${data.verso}`
+                        );
+                    }
+
                     const verseRows = [];
                     let indExpr = 1;
 
@@ -256,19 +302,33 @@ const path = require('path');
                         const length = Math.max(expression.portWords.length, expression.originalWords.length);
                         for (let i = 0; i < length; i++) {
                             const originalWord = expression.originalWords[i];
+                            const forma = cleanTsvField(originalWord?.forma || '');
+                            const strong = cleanTsvField(originalWord?.strong || '');
+                            if (forma && !strongPattern.test(strong)) {
+                                throw new Error(
+                                    `Strong inválido (${strong || 'ausente'}) para "${forma}" no versículo ${referenceLabel}.`
+                                );
+                            }
                             verseRows.push({
-                                sq_livro: data.sqLivro,
+                                sq_livro: bookId,
                                 capitulo: data.capitulo,
                                 verso: data.verso,
                                 ind_expr: indExpr++,
-                                forma_hbr: block === 'hebraico' ? originalWord?.forma || '' : '',
-                                strong_hbr: block === 'hebraico' ? originalWord?.strong || '' : '',
-                                grego: block === 'grego' ? originalWord?.forma || '' : '',
-                                strong_grg: block === 'grego' ? originalWord?.strong || '' : '',
-                                port: expression.portWords[i] || '',
+                                forma_hbr: block === 'hebraico' ? forma : '',
+                                strong_hbr: block === 'hebraico' ? strong : '',
+                                grego: block === 'grego' ? forma : '',
+                                strong_grg: block === 'grego' ? strong : '',
+                                port: cleanTsvField(expression.portWords[i] || ''),
                                 punct: ''
                             });
                         }
+                    }
+
+                    const firstForm = block === 'hebraico' ? verseRows[0]?.forma_hbr : verseRows[0]?.grego;
+                    if (!firstForm) {
+                        throw new Error(
+                            `O versículo ${referenceLabel} começa sem âncora original; gerar essa linha quebraria o alinhamento.`
+                        );
                     }
 
                     let existingRowCount = 0;
@@ -318,9 +378,26 @@ const path = require('path');
             }
         }
 
-        console.log(`Extraídas ${totalRows} expressões do bloco ${block}`);
+        console.log(`Extraídas ${totalRows} linhas do bloco ${block}`);
         console.log(outputPath);
     } finally {
-        await browser.close();
+        if (browser) {
+            try {
+                await browser.close();
+            } catch (closeError) {
+                console.error(`Aviso ao fechar o navegador: ${closeError.message}`);
+            }
+        }
+        if (lockDescriptor !== undefined) {
+            try {
+                fs.closeSync(lockDescriptor);
+            } catch (_) {}
+        }
+        try {
+            fs.unlinkSync(lockPath);
+        } catch (_) {}
     }
-})();
+})().catch(error => {
+    console.error(error.stack || error.message);
+    process.exitCode = 1;
+});
