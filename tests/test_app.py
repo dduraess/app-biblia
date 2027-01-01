@@ -182,6 +182,132 @@ class BibleAppTests(unittest.TestCase):
         missing = self.client.get("/buscar", query_string={"q": "João 3:999"})
         self.assertIn("Referência não encontrada", missing.get_data(as_text=True))
 
+    def test_search_route_passes_word_mode_and_partial_option(self):
+        with patch("app.search_ara", return_value=[]) as search:
+            response = self.client.get(
+                "/buscar",
+                query_string={"q": "no prin", "mode": "all", "partial": "1"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        search.assert_called_once_with("no prin", mode="all", partial=True)
+        html = response.get_data(as_text=True)
+        self.assertIn('option value="all" selected', html)
+        self.assertIn('name="partial" value="1"', html)
+        self.assertIn("checked", html)
+
+        with patch("app.search_ara", return_value=[]) as search:
+            self.client.get(
+                "/buscar",
+                query_string={"q": "no prin", "mode": "literal", "partial": "1"},
+            )
+        search.assert_called_once_with("no prin", mode="literal", partial=False)
+
+    def test_search_results_paginate_all_matches_and_keep_search_options(self):
+        book = bible_data.get_book(1)
+        matches = [
+            {
+                "book": book,
+                "chapter": 1,
+                "number": index,
+                "text": f"Resultado {index}",
+            }
+            for index in range(1, 66)
+        ]
+        with patch("app.search_ara", return_value=matches):
+            page_two = self.client.get(
+                "/buscar",
+                query_string={
+                    "q": "consulta",
+                    "mode": "any",
+                    "partial": "1",
+                    "page": "2",
+                },
+            )
+            page_three = self.client.get(
+                "/buscar",
+                query_string={
+                    "q": "consulta",
+                    "mode": "any",
+                    "partial": "1",
+                    "page": "3",
+                },
+            )
+
+        page_two_html = page_two.get_data(as_text=True)
+        self.assertEqual(page_two_html.count('class="result-card"'), 30)
+        self.assertIn("65 encontrados", page_two_html)
+        self.assertIn("Resultado 31", page_two_html)
+        self.assertIn("Resultado 60", page_two_html)
+        self.assertNotIn("Resultado 30", page_two_html)
+        self.assertIn('aria-current="page">2</span>', page_two_html)
+        self.assertIn("partial=1", page_two_html)
+        self.assertIn("page=3", page_two_html)
+
+        page_three_html = page_three.get_data(as_text=True)
+        self.assertEqual(page_three_html.count('class="result-card"'), 5)
+        self.assertIn("Resultado 65", page_three_html)
+
+    def test_home_separates_portuguese_and_greek_searches(self):
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn('id="nav-q"', html)
+        self.assertIn('id="hero-q"', html)
+        self.assertIn('id="greek-home-q"', html)
+        self.assertEqual(html.count('name="q"'), 2)
+        self.assertIn("Buscar por códigos Strong", html)
+        self.assertIn("Na mesma ocorrência", html)
+        self.assertIn("Quaisquer versículos", html)
+
+    def test_greek_search_route_supports_text_and_multi_strong_modes(self):
+        greek_result = {
+            "book_id": 1,
+            "book": "Gênesis",
+            "chapter": 1,
+            "verse": 1,
+            "text": "λόγος",
+            "corpus": "lxx",
+            "corpus_label": "SEPTUAGINTA · LXX",
+        }
+        with patch("app.search_greek_text", return_value=[greek_result]) as search_text:
+            response = self.client.get(
+                "/buscar-grego",
+                query_string={"q": "λόγος", "mode": "all", "partial": "1"},
+            )
+        self.assertEqual(response.status_code, 200)
+        search_text.assert_called_once_with("λόγος", mode="all", partial=True)
+        self.assertIn(
+            'option value="all" selected',
+            response.get_data(as_text=True),
+        )
+        self.assertIn("Gênesis 1:1", response.get_data(as_text=True))
+        self.assertIn('lang="el">λόγος', response.get_data(as_text=True))
+
+        with patch(
+            "app.search_greek_strong_codes",
+            return_value=(
+                [{**greek_result, "matched_codes": ("G25", "G3056")}],
+                ("G25", "G3056"),
+            ),
+        ) as search_strong:
+            response = self.client.get(
+                "/buscar-grego",
+                query_string={
+                    "q": "G0025 G3056",
+                    "strong": "1",
+                    "strong_relation": "any_verse",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        search_strong.assert_called_once_with(
+            "G0025 G3056", relation="any_verse"
+        )
+        html = response.get_data(as_text=True)
+        self.assertRegex(
+            html, r'name="strong_relation" value="any_verse"\s+checked'
+        )
+        self.assertIn('name="strong" value="1" checked', html)
+        self.assertIn("G25, G3056", html)
+
     def test_hebrew_expression_search_is_removed_from_navigation_and_routes(self):
         home_html = self.client.get("/").get_data(as_text=True)
         self.assertNotIn("Buscar expressão hebraica", home_html)

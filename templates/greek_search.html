@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Busca grega{% endblock %}
+{% block content %}
+<section class="page-head section-wrap greek-results-head">
+  <p class="eyebrow">SEPTUAGINTA · NOVO TESTAMENTO</p>
+  <h1>Busca no <i>texto grego</i></h1>
+  <form class="greek-search-form greek-results-form" action="{{ url_for('search_greek') }}" method="get" data-greek-search>
+    <div class="greek-search-input-row">
+      <label class="sr-only" for="greek-results-q">Texto grego ou códigos Strong</label>
+      <input id="greek-results-q" name="q" value="{{ query }}"
+        placeholder="{% if strong_search %}Ex.: G3056, G25{% else %}Ex.: λόγος ἀγάπη{% endif %}"
+        autocomplete="off">
+      <button>Buscar no grego <span>→</span></button>
+    </div>
+    <label class="strong-search-toggle">
+      <input type="checkbox" name="strong" value="1" {% if strong_search %}checked{% endif %}>
+      Buscar por códigos Strong
+    </label>
+    <div class="greek-text-controls" data-greek-text-controls {% if strong_search %}hidden{% endif %}>
+      <div class="search-controls" data-search-options>
+        <label for="greek-results-mode">Tipo</label>
+        <select id="greek-results-mode" name="mode" {% if strong_search %}disabled{% endif %}>
+          <option value="all" {% if mode == "all" %}selected{% endif %}>Todas as palavras</option>
+          <option value="any" {% if mode == "any" %}selected{% endif %}>Quaisquer palavras</option>
+          <option value="literal" {% if mode == "literal" %}selected{% endif %}>Expressão literal</option>
+        </select>
+        <label class="partial-control" data-partial-option
+          {% if mode == "literal" or strong_search %}hidden{% endif %}>
+          <input type="checkbox" name="partial" value="1"
+            {% if partial_match %}checked{% endif %}
+            {% if mode == "literal" or strong_search %}disabled{% endif %}>
+          Correspondência parcial
+        </label>
+      </div>
+    </div>
+    <fieldset class="strong-relation-options" data-greek-strong-controls
+      {% if not strong_search %}hidden disabled{% endif %}>
+      <legend>Combinar os códigos</legend>
+      <p>Separe os códigos por espaço, vírgula ou ponto e vírgula; na primeira opção, todos devem ocorrer no mesmo versículo.</p>
+      <label>
+        <input type="radio" name="strong_relation" value="same_verse"
+          {% if strong_relation == "same_verse" %}checked{% endif %}>
+        Na mesma ocorrência
+      </label>
+      <label>
+        <input type="radio" name="strong_relation" value="any_verse"
+          {% if strong_relation == "any_verse" %}checked{% endif %}>
+        Quaisquer versículos
+      </label>
+    </fieldset>
+  </form>
+</section>
+<section class="results section-wrap">
+  {% if strong_error %}
+    <p class="empty-state">{{ strong_error }}</p>
+  {% elif query %}
+    <div class="section-heading">
+      <h2>Resultados gregos</h2>
+      <span class="muted">{{ total_results }} encontrados</span>
+    </div>
+    {% for result in results %}
+      <article class="greek-result-card">
+        <div class="greek-result-reference">
+          {% if result.chapter is number and result.verse is number %}
+            <a href="{{ url_for('show_verse', book_id=result.book_id, chapter=result.chapter, verse=result.verse) }}">
+              {{ result.book }} {{ result.chapter }}:{{ result.verse }}
+            </a>
+          {% else %}
+            <span>{{ result.book }} {{ result.chapter }}:{{ result.verse }}</span>
+          {% endif %}
+          <span>{{ result.corpus_label }}</span>
+        </div>
+        <p class="greek-result-text" lang="el">{{ result.text }}</p>
+        {% if result.matched_codes %}
+          <p class="greek-result-codes">Códigos encontrados: {{ result.matched_codes|join(", ") }}</p>
+        {% endif %}
+      </article>
+    {% else %}
+      <p class="empty-state">Nenhum versículo correspondeu à busca.</p>
+    {% endfor %}
+    {% if total_pages > 1 %}
+      <nav class="pagination" aria-label="Paginação dos resultados">
+        {% if page > 1 %}
+          <a href="{{ url_for('search_greek', q=query, strong='1' if strong_search else none, strong_relation=strong_relation if strong_search else none, mode=mode if not strong_search else none, partial='1' if partial_match and not strong_search else none, page=page - 1) }}">← Anterior</a>
+        {% endif %}
+        {% for page_number in page_numbers %}
+          {% if page_number == page %}
+            <span aria-current="page">{{ page_number }}</span>
+          {% else %}
+            <a href="{{ url_for('search_greek', q=query, strong='1' if strong_search else none, strong_relation=strong_relation if strong_search else none, mode=mode if not strong_search else none, partial='1' if partial_match and not strong_search else none, page=page_number) }}">{{ page_number }}</a>
+          {% endif %}
+        {% endfor %}
+        {% if page < total_pages %}
+          <a href="{{ url_for('search_greek', q=query, strong='1' if strong_search else none, strong_relation=strong_relation if strong_search else none, mode=mode if not strong_search else none, partial='1' if partial_match and not strong_search else none, page=page + 1) }}">Próxima →</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <p class="empty-state">Digite palavras gregas ou ative a busca por códigos Strong.</p>
+  {% endif %}
+</section>
+{% endblock %}

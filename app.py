@@ -9,14 +9,39 @@ from bible_data import (
     greek_concordance,
     get_book,
     gnt_strong_concordance,
+    SEARCH_MODES,
+    STRONG_SEARCH_RELATIONS,
     hebrew_strong_concordance,
     search_ara,
+    search_greek_strong_codes,
+    search_greek_text,
     search_reference,
     verse_detail,
 )
 
 
 app = Flask(__name__)
+SEARCH_RESULTS_PER_PAGE = 30
+
+
+def _requested_search_page():
+    page_value = request.args.get("page", "1")
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", page_value):
+        abort(400)
+    return int(page_value)
+
+
+def _paginate_search_results(results, page):
+    total_results = len(results)
+    total_pages = max(
+        1, (total_results + SEARCH_RESULTS_PER_PAGE - 1) // SEARCH_RESULTS_PER_PAGE
+    )
+    if page > total_pages:
+        abort(404)
+    start = (page - 1) * SEARCH_RESULTS_PER_PAGE
+    page_results = results[start : start + SEARCH_RESULTS_PER_PAGE]
+    page_numbers = range(max(1, page - 2), min(total_pages, page + 2) + 1)
+    return page_results, total_results, total_pages, page_numbers
 
 
 @app.get("/")
@@ -81,16 +106,81 @@ def show_greek_concordance(corpus, strong):
 @app.get("/buscar")
 def search():
     query = request.args.get("q", "").strip()
+    mode = request.args.get("mode", "literal")
+    if mode not in SEARCH_MODES:
+        abort(400)
+    page = _requested_search_page()
+    partial_match = mode != "literal" and request.args.get("partial") == "1"
     if not query:
+        if page != 1:
+            abort(404)
         return render_template(
-            "search.html", query=query, reference=None, reference_error=False, results=[]
+            "search.html", query=query, mode=mode, partial_match=partial_match,
+            reference=None, reference_error=False, results=[], total_results=0,
+            page=page, total_pages=1, page_numbers=range(1, 2),
         )
     reference = search_reference(query)
-    results = [] if reference else search_ara(query)
+    all_results = [] if reference else search_ara(
+        query, mode=mode, partial=partial_match
+    )
+    results, total_results, total_pages, page_numbers = _paginate_search_results(
+        all_results, page
+    )
     reference_error = bool(re.fullmatch(r".+?\s+\d+\s*:\s*\d+", query)) and reference is None
     return render_template(
-        "search.html", query=query, reference=reference,
-        reference_error=reference_error, results=results,
+        "search.html", query=query, mode=mode, partial_match=partial_match,
+        reference=reference, reference_error=reference_error, results=results,
+        total_results=total_results, page=page, total_pages=total_pages,
+        page_numbers=page_numbers,
+    )
+
+
+@app.get("/buscar-grego")
+def search_greek():
+    query = request.args.get("q", "").strip()
+    mode = request.args.get("mode", "literal")
+    if mode not in SEARCH_MODES:
+        abort(400)
+    page = _requested_search_page()
+    partial_match = mode != "literal" and request.args.get("partial") == "1"
+    strong_search = request.args.get("strong") == "1"
+    strong_relation = request.args.get("strong_relation", "same_verse")
+    if strong_relation not in STRONG_SEARCH_RELATIONS:
+        abort(400)
+
+    all_results = []
+    strong_error = None
+    strong_codes = ()
+    if query:
+        if strong_search:
+            try:
+                all_results, strong_codes = search_greek_strong_codes(
+                    query, relation=strong_relation
+                )
+            except ValueError as error:
+                strong_error = str(error)
+        else:
+            all_results = search_greek_text(
+                query, mode=mode, partial=partial_match
+            )
+
+    results, total_results, total_pages, page_numbers = _paginate_search_results(
+        all_results, page
+    )
+    return render_template(
+        "greek_search.html",
+        query=query,
+        mode=mode,
+        partial_match=partial_match,
+        strong_search=strong_search,
+        strong_relation=strong_relation,
+        strong_codes=strong_codes,
+        strong_error=strong_error,
+        results=results,
+        total_results=total_results,
+        page=page,
+        total_pages=total_pages,
+        page_numbers=page_numbers,
     )
 
 

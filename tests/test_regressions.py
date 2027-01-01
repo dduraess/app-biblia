@@ -1,6 +1,7 @@
 import csv
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 import bible_data
 from app import app
@@ -75,10 +76,16 @@ class BibleRegressionTests(unittest.TestCase):
 
         heart_lower = bible_data.search_ara("coração", limit=30)
         heart_upper = bible_data.search_ara("CORAÇÃO", limit=30)
+        heart_all = bible_data.search_ara("coração")
         self.assertEqual(len(heart_lower), 30)
+        self.assertGreater(len(heart_all), 30)
         self.assertEqual(
             [(item["book"].id, item["chapter"], item["number"]) for item in heart_lower],
             [(item["book"].id, item["chapter"], item["number"]) for item in heart_upper],
+        )
+        self.assertEqual(
+            [(item["book"].id, item["chapter"], item["number"]) for item in heart_all[:30]],
+            [(item["book"].id, item["chapter"], item["number"]) for item in heart_lower],
         )
 
         results = bible_data.search_ara("No princípio")
@@ -86,6 +93,109 @@ class BibleRegressionTests(unittest.TestCase):
         book = results[0]["book"]
         self.assertEqual(book.id, 1)
         self.assertEqual(book.testamento, "Antigo Testamento")
+
+    def test_word_search_modes_support_all_any_and_partial_word_matches(self):
+        book = bible_data.get_book(1)
+        verses = {
+            (1, 1, 1): "No princípio.",
+            (1, 1, 2): "Nosso principiar.",
+            (1, 1, 3): "No caminho.",
+            (1, 1, 4): "Princípio.",
+        }
+        folded = {
+            key: bible_data._fold_text(text)
+            for key, text in verses.items()
+        }
+        word_tokens = {
+            (1, 1, 1): ("no", "principio"),
+            (1, 1, 2): ("nosso", "principiar"),
+            (1, 1, 3): ("no", "caminho"),
+            (1, 1, 4): ("principio",),
+        }
+
+        with (
+            patch.object(bible_data, "_ara_verses", return_value=verses),
+            patch.object(bible_data, "_ara_folded_verses", return_value=folded),
+            patch.object(bible_data, "_ara_word_tokens", return_value=word_tokens),
+            patch.object(bible_data, "_books_by_id", return_value={1: book}),
+        ):
+            all_exact = bible_data.search_ara("NO princípio", mode="all")
+            all_partial = bible_data.search_ara(
+                "no prin", mode="all", partial=True
+            )
+            any_exact = bible_data.search_ara("no princípio", mode="any")
+            any_partial = bible_data.search_ara(
+                "no prin", mode="any", partial=True
+            )
+
+        self.assertEqual([result["number"] for result in all_exact], [1])
+        self.assertEqual([result["number"] for result in all_partial], [1, 2])
+        self.assertEqual([result["number"] for result in any_exact], [1, 3, 4])
+        self.assertEqual([result["number"] for result in any_partial], [1, 2, 3, 4])
+
+    def test_greek_text_and_multi_strong_searches_span_both_corpora(self):
+        indexes = {
+            "lxx": {
+                "verses": {
+                    ("Genesis", 1, 1): {
+                        "segments": [("λόγος", "G3056"), (" ", None), ("ἀγάπη", "G26")],
+                        "counts": {"G3056": 1, "G26": 1, "G25": 1},
+                    },
+                    ("Genesis", 1, 2): {
+                        "segments": [("ἀγάπη", "G26")],
+                        "counts": {"G25": 1},
+                    },
+                },
+                "book_ids": {"Genesis": 1},
+                "book_labels": {"Genesis": "Gênesis"},
+            },
+            "gnt": {
+                "verses": {
+                    ("Matthew", 1, 1): {
+                        "segments": [("λόγος", "G3056")],
+                        "counts": {"G3056": 1},
+                    },
+                },
+                "book_ids": {"Matthew": 40},
+                "book_labels": {"Matthew": "Mateus"},
+            },
+        }
+
+        with patch.object(
+            bible_data,
+            "_greek_concordance_index",
+            side_effect=lambda corpus: indexes[corpus],
+        ):
+            all_words = bible_data.search_greek_text(
+                "λόγος ἀγάπη", mode="all"
+            )
+            partial_words = bible_data.search_greek_text(
+                "λογ ἀγ", mode="all", partial=True
+            )
+            same_verse, codes = bible_data.search_greek_strong_codes(
+                "G0025, G3056", relation="same_verse"
+            )
+            any_verse, _ = bible_data.search_greek_strong_codes(
+                "G25 G3056", relation="any_verse"
+            )
+
+        self.assertEqual(
+            [(result["corpus"], result["chapter"], result["verse"]) for result in all_words],
+            [("lxx", 1, 1)],
+        )
+        self.assertEqual(
+            [(result["corpus"], result["verse"]) for result in partial_words],
+            [("lxx", 1)],
+        )
+        self.assertEqual(codes, ("G25", "G3056"))
+        self.assertEqual(
+            [(result["corpus"], result["verse"]) for result in same_verse],
+            [("lxx", 1)],
+        )
+        self.assertEqual(
+            [(result["corpus"], result["verse"]) for result in any_verse],
+            [("lxx", 1), ("lxx", 2), ("gnt", 1)],
+        )
 
     def test_verse_and_chapter_navigation_neighbors_are_exact(self):
         first = bible_data.verse_detail(bible_data.get_book(1), 1, 1)

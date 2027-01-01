@@ -140,6 +140,14 @@ def _ara_folded_verses():
     return {key: _fold_text(text) for key, text in _ara_verses().items()}
 
 
+@lru_cache(maxsize=1)
+def _ara_word_tokens():
+    return {
+        key: tuple(re.findall(r"[^\W\d_]+", _fold_text(text), re.UNICODE))
+        for key, text in _ara_verses().items()
+    }
+
+
 def chapters(book):
     return [
         Capitulo(book, number)
@@ -1400,28 +1408,168 @@ def _strong_number(lemma):
     return match.group(1) if match else None
 
 
-def search_ara(query, limit=30):
+SEARCH_MODES = ("all", "any", "literal")
+STRONG_SEARCH_RELATIONS = ("same_verse", "any_verse")
+
+
+def search_ara(query, limit=None, mode="literal", partial=False):
+    if mode not in SEARCH_MODES:
+        raise ValueError(f"Tipo de busca inválido: {mode}")
+
     needle = _fold_text(str(query))
-    limit = int(limit)
-    if not needle or limit <= 0:
+    limit = int(limit) if limit is not None else None
+    if not needle or (limit is not None and limit <= 0):
         return []
+
+    if mode == "literal":
+        matching_keys = (
+            key for key, text in _ara_folded_verses().items() if needle in text
+        )
+    else:
+        terms = tuple(re.findall(r"[^\W\d_]+", needle, re.UNICODE))
+        if not terms:
+            return []
+
+        def matches(words):
+            if mode == "all":
+                if partial:
+                    return all(
+                        any(term in word for word in words)
+                        for term in terms
+                    )
+                return all(term in words for term in terms)
+            if partial:
+                return any(
+                    any(term in word for word in words)
+                    for term in terms
+                )
+            return any(term in words for term in terms)
+
+        matching_keys = (
+            key for key, words in _ara_word_tokens().items() if matches(words)
+        )
+
     verses_by_key = _ara_verses()
     books_by_id = _books_by_id()
     results = []
-    for key, folded_text in _ara_folded_verses().items():
-        if needle in folded_text:
-            book_id, chapter, verse = key
-            book = books_by_id.get(book_id)
-            if book is not None:
-                results.append({
-                    "book": book,
-                    "chapter": chapter,
-                    "number": verse,
-                    "text": verses_by_key[key],
-                })
-                if len(results) >= limit:
-                    break
+    for key in matching_keys:
+        book_id, chapter, verse = key
+        book = books_by_id.get(book_id)
+        if book is not None:
+            results.append({
+                "book": book,
+                "chapter": chapter,
+                "number": verse,
+                "text": verses_by_key[key],
+            })
+            if limit is not None and len(results) >= limit:
+                break
     return results
+
+
+def _greek_search_results(predicate, matched_codes=()):
+    results = []
+    for corpus in ("lxx", "gnt"):
+        index = _greek_concordance_index(corpus)
+        corpus_label = "SEPTUAGINTA · LXX" if corpus == "lxx" else "NOVO TESTAMENTO · GNT"
+        for (book_name, chapter, verse), entry in index["verses"].items():
+            if not predicate(entry):
+                continue
+            book_id = index["book_ids"].get(book_name)
+            book_label = index["book_labels"].get(book_name)
+            if book_id is None or book_label is None:
+                continue
+            result = {
+                "book_id": book_id,
+                "book": book_label,
+                "chapter": chapter,
+                "verse": verse,
+                "text": "".join(text for text, _ in entry["segments"]).strip(),
+                "corpus": corpus,
+                "corpus_label": corpus_label,
+            }
+            if matched_codes:
+                result["matched_codes"] = tuple(
+                    code for code in matched_codes if entry["counts"].get(code)
+                )
+            results.append(result)
+    results.sort(
+        key=lambda result: (
+            result["book_id"],
+            _concordance_number_sort_key(result["chapter"]),
+            _concordance_number_sort_key(result["verse"]),
+        )
+    )
+    return results
+
+
+def search_greek_text(query, mode="literal", partial=False):
+    if mode not in SEARCH_MODES:
+        raise ValueError(f"Tipo de busca inválido: {mode}")
+
+    needle = _normalize_greek_lemma(str(query or "")).strip()
+    if not needle:
+        return []
+
+    if mode == "literal":
+        return _greek_search_results(
+            lambda entry: needle
+            in _normalize_greek_lemma(
+                "".join(text for text, _ in entry["segments"])
+            )
+        )
+
+    terms = tuple(re.findall(r"[^\W\d_]+", needle, re.UNICODE))
+    if not terms:
+        return []
+
+    def matches(entry):
+        words = re.findall(
+            r"[^\W\d_]+",
+            _normalize_greek_lemma(
+                "".join(text for text, _ in entry["segments"])
+            ),
+            re.UNICODE,
+        )
+        if mode == "all":
+            if partial:
+                return all(
+                    any(term in word for word in words) for term in terms
+                )
+            return all(term in words for term in terms)
+        if partial:
+            return any(any(term in word for word in words) for term in terms)
+        return any(term in words for term in terms)
+
+    return _greek_search_results(matches)
+
+
+def search_greek_strong_codes(query, relation="same_verse"):
+    if relation not in STRONG_SEARCH_RELATIONS:
+        raise ValueError(f"Relação de busca Strong inválida: {relation}")
+
+    raw_codes = tuple(
+        code for code in re.split(r"[\s,;]+", str(query or "").strip()) if code
+    )
+    if not raw_codes:
+        raise ValueError("Informe um ou mais códigos Strong gregos.")
+
+    codes = []
+    for raw_code in raw_codes:
+        code = _normalize_greek_strong_number(raw_code.upper())
+        if code is None:
+            raise ValueError(f"Código Strong grego inválido: {raw_code}")
+        if code not in codes:
+            codes.append(code)
+    codes = tuple(codes)
+
+    def matches(entry):
+        found_codes = sum(bool(entry["counts"].get(code)) for code in codes)
+        if relation == "same_verse":
+            return found_codes == len(codes)
+        return found_codes > 0
+
+    return _greek_search_results(matches, codes), codes
 
 
 def search_reference(query):

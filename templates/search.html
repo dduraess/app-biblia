@@ -2,7 +2,28 @@
 {% block title %}Busca{% endblock %}
 {% block content %}
 <section class="page-head section-wrap"><p class="eyebrow">PESQUISA NAS ESCRITURAS</p><h1>Buscar <i>no texto</i></h1>
-  <form class="hero-search search-page-form" action="{{ url_for('search') }}" method="get"><span class="search-icon">⌕</span><label class="sr-only" for="search-q">Referência ou palavras em português</label><input id="search-q" name="q" value="{{ query }}" placeholder="Ex.: João 3:16 ou uma palavra"><button>Buscar <span>→</span></button></form>
+  <form class="search-page-form" action="{{ url_for('search') }}" method="get" data-word-search>
+    <div class="hero-search search-query-row">
+      <span class="search-icon">⌕</span>
+      <label class="sr-only" for="search-q">Referência ou palavras em português</label>
+      <input id="search-q" name="q" value="{{ query }}" placeholder="Ex.: João 3:16 ou uma palavra">
+      <button>Buscar <span>→</span></button>
+    </div>
+    <div class="search-controls" data-search-options>
+      <label for="search-mode">Tipo de busca</label>
+      <select id="search-mode" name="mode">
+        <option value="all" {% if mode == "all" %}selected{% endif %}>Todas as palavras</option>
+        <option value="any" {% if mode == "any" %}selected{% endif %}>Quaisquer palavras</option>
+        <option value="literal" {% if mode == "literal" %}selected{% endif %}>Expressão literal</option>
+      </select>
+      <label class="partial-control" data-partial-option {% if mode == "literal" %}hidden{% endif %}>
+        <input id="partial-match" type="checkbox" name="partial" value="1"
+          {% if partial_match %}checked{% endif %}
+          {% if mode == "literal" %}disabled{% endif %}>
+        Correspondência parcial
+      </label>
+    </div>
+  </form>
 </section>
 <section class="results section-wrap">
   {% if reference_error %}
@@ -10,8 +31,25 @@
   {% elif reference %}
     {% if reference.verse %}<h2>Referência encontrada</h2>{% include "reference_result.html" %}{% else %}<p class="empty-state">Referência não encontrada. Confira o nome do livro, capítulo e versículo.</p>{% endif %}
   {% elif query %}
-    <div class="section-heading"><h2>Resultados em português</h2><span class="muted">{{ results|length }} encontrados (máximo 30)</span></div>
+    <div class="section-heading"><h2>Resultados em português</h2><span class="muted">{{ total_results }} encontrados</span></div>
     {% for result in results %}<a class="result-card" href="{{ url_for('show_verse', book_id=result.book.id, chapter=result.chapter, verse=result.number) }}"><span class="result-ref">{{ result.book.nome }} {{ result.chapter }}:{{ result.number }}</span><span>{{ result.text }}</span><span class="card-arrow">↗</span></a>{% else %}<p class="empty-state">Nenhum versículo correspondeu à busca. Tente outra palavra ou uma referência como “João 3:16”.</p>{% endfor %}
+    {% if total_pages > 1 %}
+      <nav class="pagination" aria-label="Paginação dos resultados">
+        {% if page > 1 %}
+          <a href="{{ url_for('search', q=query, mode=mode, partial='1' if partial_match else none, page=page - 1) }}">← Anterior</a>
+        {% endif %}
+        {% for page_number in page_numbers %}
+          {% if page_number == page %}
+            <span aria-current="page">{{ page_number }}</span>
+          {% else %}
+            <a href="{{ url_for('search', q=query, mode=mode, partial='1' if partial_match else none, page=page_number) }}">{{ page_number }}</a>
+          {% endif %}
+        {% endfor %}
+        {% if page < total_pages %}
+          <a href="{{ url_for('search', q=query, mode=mode, partial='1' if partial_match else none, page=page + 1) }}">Próxima →</a>
+        {% endif %}
+      </nav>
+    {% endif %}
   {% else %}<p class="empty-state">Busque por uma referência bíblica ou palavras em português.</p>{% endif %}
 </section>
 {% endblock %}

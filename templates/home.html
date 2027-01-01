@@ -6,11 +6,25 @@
     <p class="eyebrow"><span class="eyebrow-line"></span> LEITURA · LÍNGUAS ORIGINAIS · MORFOLOGIA</p>
     <h1>Explore o texto.<br><i>Encontre as palavras.</i></h1>
     <p class="hero-text">Uma jornada pelas Escrituras, do texto original às traduções — palavra por palavra.</p>
-    <form class="hero-search" action="{{ url_for('search') }}" method="get">
-      <span class="search-icon">⌕</span>
-      <label class="sr-only" for="hero-q">Busque referência ou palavra em português</label>
-      <input id="hero-q" name="q" placeholder="Ex.: João 3:16 ou “no princípio”">
-      <button>Buscar <span>→</span></button>
+    <form class="search-page-form home-portuguese-search" action="{{ url_for('search') }}" method="get">
+      <div class="hero-search search-query-row">
+        <span class="search-icon">⌕</span>
+        <label class="sr-only" for="hero-q">Busque referência ou palavra em português</label>
+        <input id="hero-q" name="q" placeholder="Ex.: João 3:16 ou no princípio">
+        <button>Buscar <span>→</span></button>
+      </div>
+      <div class="search-controls" data-search-options>
+        <label for="hero-search-mode">Tipo</label>
+        <select id="hero-search-mode" name="mode">
+          <option value="all">Todas as palavras</option>
+          <option value="any">Quaisquer palavras</option>
+          <option value="literal" selected>Expressão literal</option>
+        </select>
+        <label class="partial-control" data-partial-option hidden>
+          <input type="checkbox" name="partial" value="1" disabled>
+          Correspondência parcial
+        </label>
+      </div>
     </form>
   </div>
   <div class="hero-art" aria-hidden="true">
@@ -19,6 +33,50 @@
     <span class="art-note note-top">Gênesis 1:1</span><span class="art-note note-bottom">texto · contexto · sentido</span>
     <span class="star star-one">✳</span><span class="star star-two">✦</span>
   </div>
+</section>
+<section class="greek-search-panel section-wrap" aria-labelledby="greek-search-title">
+  <div class="greek-search-heading">
+    <p class="eyebrow">SEPTUAGINTA · NOVO TESTAMENTO</p>
+    <h2 id="greek-search-title">Busca no texto grego</h2>
+    <p>Pesquise na concatenação dos textos gregos da LXX e do Novo Testamento.</p>
+  </div>
+  <form class="greek-search-form" action="{{ url_for('search_greek') }}" method="get" data-greek-search>
+    <div class="greek-search-input-row">
+      <label class="sr-only" for="greek-home-q">Texto grego ou códigos Strong</label>
+      <input id="greek-home-q" name="q" placeholder="Ex.: λόγος ἀγάπη" autocomplete="off">
+      <button>Buscar no grego <span>→</span></button>
+    </div>
+    <label class="strong-search-toggle">
+      <input type="checkbox" name="strong" value="1">
+      Buscar por códigos Strong
+    </label>
+    <div class="greek-text-controls" data-greek-text-controls>
+      <div class="search-controls" data-search-options>
+        <label for="greek-home-mode">Tipo</label>
+        <select id="greek-home-mode" name="mode">
+          <option value="all">Todas as palavras</option>
+          <option value="any">Quaisquer palavras</option>
+          <option value="literal" selected>Expressão literal</option>
+        </select>
+        <label class="partial-control" data-partial-option hidden>
+          <input type="checkbox" name="partial" value="1" disabled>
+          Correspondência parcial
+        </label>
+      </div>
+    </div>
+    <fieldset class="strong-relation-options" data-greek-strong-controls hidden disabled>
+      <legend>Combinar os códigos</legend>
+      <p>Separe os códigos por espaço, vírgula ou ponto e vírgula; na primeira opção, todos devem ocorrer no mesmo versículo.</p>
+      <label>
+        <input type="radio" name="strong_relation" value="same_verse" checked>
+        Na mesma ocorrência
+      </label>
+      <label>
+        <input type="radio" name="strong_relation" value="any_verse">
+        Quaisquer versículos
+      </label>
+    </fieldset>
+  </form>
 </section>
 <section class="library section-wrap">
   <div class="section-heading">
